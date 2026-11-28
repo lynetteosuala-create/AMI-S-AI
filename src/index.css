@@ -1,0 +1,109 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+/* Markdown prose styles inside AI chat bubbles */
+.ami-markdown p {
+  margin-bottom: 0.75rem;
+  line-height: 1.65;
+}
+.ami-markdown p:last-child {
+  margin-bottom: 0;
+}
+.ami-markdown ul, .ami-markdown ol {
+  margin: 0.6rem 0 0.85rem 1.35rem;
+}
+.ami-markdown ul {
+  list-style-type: disc;
+}
+.ami-markdown ol {
+  list-style-type: decimal;
+}
+.ami-markdown li {
+  margin-bottom: 0.3rem;
+  line-height: 1.6;
+}
+.ami-markdown h1, .ami-markdown h2, .ami-markdown h3, .ami-markdown h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  margin-top: 1.15rem;
+  margin-bottom: 0.5rem;
+}
+.ami-markdown h1 { font-size: 1.25rem; }
+.ami-markdown h2 { font-size: 1.125rem; }
+.ami-markdown h3 { font-size: 1rem; }
+.ami-markdown blockquote {
+  padding: 0.5rem 0.9rem;
+  margin: 0.75rem 0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 0.5rem;
+  background: rgba(148, 163, 184, 0.08);
+}
+.ami-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.ami-markdown th, .ami-markdown td {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+.ami-markdown th {
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.1);
+}
+.ami-markdown a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dark .ami-markdown a {
+  color: #60a5fa;
+}
+.ami-markdown :not(pre) > code {
+  font-size: 0.85em;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.375rem;
+  background: rgba(148, 163, 184, 0.16);
+}
