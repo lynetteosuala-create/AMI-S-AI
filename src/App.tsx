@@ -4,8 +4,6 @@ import {
   Check,
   Copy,
   FileText,
-  Globe,
-  Link2,
   Menu,
   Mic,
   Moon,
@@ -35,10 +33,9 @@ import { Sidebar, type WorkspaceView } from './components/Sidebar.tsx';
 import { ToolsStudio } from './components/ToolsStudio.tsx';
 import { VoiceConversationModal } from './components/VoiceConversationModal.tsx';
 import { VoiceRecorder } from './components/VoiceRecorder.tsx';
-import { apiJson, getWorkspaceId, streamSse } from './lib/api.ts';
+import { apiJson, getSessionToken, getWorkspaceId, streamSse } from './lib/api.ts';
 import type {
   Conversation,
-  LinkPreviewData,
   Message,
   Personality,
   PlatformStatus,
@@ -51,7 +48,7 @@ import type {
 
 const DEFAULT_SETTINGS: UserSettings = {
   theme: 'light',
-  defaultPersonalityId: 'friendly',
+  defaultPersonalityId: 'savage',
   customPersonalityPrompt: '',
   voiceName: 'Kore',
   voiceSpeed: 1.0,
@@ -147,6 +144,10 @@ function formatMessageTime(isoString?: string): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function containsUrl(value: string): boolean {
+  return /(?:https?:\/\/|ftp:\/\/|www\.)\S+/i.test(value);
+}
+
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
@@ -166,18 +167,13 @@ export default function App() {
 
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [activePersonalityId, setActivePersonalityId] = useState('friendly');
+  const [activePersonalityId, setActivePersonalityId] = useState('savage');
   const [customPersonalityPrompt, setCustomPersonalityPrompt] = useState('');
   const [showCustomEditor, setShowCustomEditor] = useState(false);
 
   // Composer state
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
-  const [linkPreviews, setLinkPreviews] = useState<LinkPreviewData[]>([]);
-  const [showLinkInput, setShowLinkInput] = useState(false);
-  const [linkUrlInput, setLinkUrlInput] = useState('');
-  const [linkLoading, setLinkLoading] = useState(false);
-  const [linkError, setLinkError] = useState<string | null>(null);
   const [showRecorder, setShowRecorder] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
@@ -215,6 +211,7 @@ export default function App() {
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const creatingConvPromiseRef = useRef<Promise<string> | null>(null);
   const initializedPersonalityRef = useRef(false);
   const [heroImgSrc, setHeroImgSrc] = useState<string>(heroAiImg);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -225,7 +222,6 @@ export default function App() {
     attachments?: UploadedAttachment[];
     audioUploadId?: string | null;
     audioDurationSec?: number | null;
-    linkPreviews?: LinkPreviewData[];
   } | null>(null);
 
   const showToast = useCallback(
@@ -278,7 +274,7 @@ export default function App() {
       setTools(toolsRes.tools);
       if (!initializedPersonalityRef.current) {
         initializedPersonalityRef.current = true;
-        setActivePersonalityId(meRes.settings.defaultPersonalityId || 'friendly');
+        setActivePersonalityId(meRes.settings.defaultPersonalityId || 'savage');
         setCustomPersonalityPrompt(meRes.settings.customPersonalityPrompt || '');
       }
     } catch {
@@ -326,13 +322,13 @@ export default function App() {
     () =>
       personalities.find((p) => p.id === activePersonalityId) ||
       personalities[0] || {
-        id: 'friendly',
-        name: 'Friendly AI',
-        tagline: 'Warm, encouraging, and patient',
+        id: 'savage',
+        name: 'Toxic Savage AI',
+        tagline: 'Witty, sarcastic, funny & playfully savage',
         description: '',
-        voice_style_hint: 'Warm',
+        voice_style_hint: 'Playfully dramatic, deadpan, witty, and teasing',
         is_enabled: 1,
-        sort_order: 1,
+        sort_order: 2,
       },
     [personalities, activePersonalityId]
   );
@@ -366,26 +362,49 @@ export default function App() {
         data.conversation.custom_personality_prompt || settings.customPersonalityPrompt || ''
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not open conversation.');
+      const msg = err instanceof Error ? err.message : 'Could not open conversation.';
+      if (msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('could not be found')) {
+        setActiveConversationId((prev) => (prev === id ? null : prev));
+        setConversations((prev) => prev.filter((c) => c.id !== id));
+      }
+      setChatError(msg);
+      showToast(msg);
     }
   };
 
   const createFreshConversation = useCallback(
     async (titleHint?: string, personalityOverride?: string) => {
-      const chosenPersonality = personalityOverride || activePersonalityId || settings.defaultPersonalityId || 'friendly';
-      const cleanTitle = (titleHint || 'New Conversation').trim().replace(/\s+/g, ' ').slice(0, 52) || 'New Conversation';
-      const res = await apiJson<{ conversation: Conversation }>('/api/conversations', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: cleanTitle,
-          personalityId: chosenPersonality,
-          customPersonalityPrompt,
-          folder: folderFilter !== 'All' ? folderFilter : 'General',
-        }),
-      });
-      setActiveConversationId(res.conversation.id);
-      setConversations((prev) => [res.conversation, ...prev.filter((c) => c.id !== res.conversation.id)]);
-      return res.conversation.id;
+      if (creatingConvPromiseRef.current) {
+        return creatingConvPromiseRef.current;
+      }
+      const chosenPersonality =
+        personalityOverride || activePersonalityId || settings.defaultPersonalityId || 'savage';
+      const cleanTitle =
+        (titleHint || 'New Conversation').trim().replace(/\s+/g, ' ').slice(0, 52) || 'New Conversation';
+
+      const promise = (async () => {
+        const res = await apiJson<{ conversation: Conversation }>('/api/conversations', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: cleanTitle,
+            personalityId: chosenPersonality,
+            customPersonalityPrompt,
+            folder: folderFilter !== 'All' ? folderFilter : 'General',
+          }),
+        });
+        setActiveConversationId(res.conversation.id);
+        setConversations((prev) => [res.conversation, ...prev.filter((c) => c.id !== res.conversation.id)]);
+        return res.conversation.id;
+      })();
+
+      creatingConvPromiseRef.current = promise;
+      try {
+        return await promise;
+      } finally {
+        if (creatingConvPromiseRef.current === promise) {
+          creatingConvPromiseRef.current = null;
+        }
+      }
     },
     [activePersonalityId, customPersonalityPrompt, folderFilter, settings.defaultPersonalityId]
   );
@@ -394,9 +413,9 @@ export default function App() {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
     setStreamingText('');
+    setActiveConversationId(null);
     setMessages([]);
     setAttachments([]);
-    setLinkPreviews([]);
     setChatError(null);
     setLastFailedSend(null);
     setActiveView('chat');
@@ -451,36 +470,13 @@ export default function App() {
     await apiJson(`/api/uploads/${id}`, { method: 'DELETE' }).catch(() => {});
   };
 
-  const handleFetchLinkPreview = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const raw = linkUrlInput.trim();
-    if (!raw) return;
-    const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-    setLinkLoading(true);
-    setLinkError(null);
-    try {
-      const res = await apiJson<{ preview: LinkPreviewData }>('/api/link-preview', {
-        method: 'POST',
-        body: JSON.stringify({ url: normalized }),
-      });
-      setLinkPreviews((prev) => [...prev, res.preview]);
-      setLinkUrlInput('');
-      setShowLinkInput(false);
-    } catch (err) {
-      setLinkError(err instanceof Error ? err.message : 'Could not load link preview.');
-    } finally {
-      setLinkLoading(false);
-    }
-  };
-
   const executeChatStream = async (payload: {
-    conversationId: string | null;
+    conversationId: string;
     userMessageId?: string;
     message: string;
     attachments?: UploadedAttachment[];
     audioUploadId?: string | null;
     audioDurationSec?: number | null;
-    linkPreviews?: LinkPreviewData[];
     editMessageId?: string | null;
     regenerateFromMessageId?: string | null;
   }) => {
@@ -512,7 +508,9 @@ export default function App() {
               setActiveConversationId(ev.conversationId);
             } else if (ev.type === 'chunk' && typeof ev.text === 'string') {
               accumulatedReply += ev.text;
-              setStreamingText((prev) => prev + ev.text);
+              if (settings.streamResponses) {
+                setStreamingText((prev) => prev + ev.text);
+              }
             } else if (ev.type === 'done') {
               if (ev.usage && typeof ev.usage === 'object') {
                 setUsage(ev.usage as UsageInfo);
@@ -528,7 +526,6 @@ export default function App() {
                   attachments: payload.attachments,
                   audioUploadId: payload.audioUploadId,
                   audioDurationSec: payload.audioDurationSec,
-                  linkPreviews: payload.linkPreviews,
                 });
               }
             }
@@ -546,13 +543,12 @@ export default function App() {
           }
           setActivePersonalityId(refreshed.conversation.personality_id || activePersonalityId);
         } catch {
-          // Keep optimistic + streamed messages intact if refresh fails transiently
           if (accumulatedReply.trim()) {
             setMessages((prev) => [
               ...prev,
               {
                 id: `local_ai_${Date.now()}`,
-                conversation_id: resolvedConvId!,
+                conversation_id: resolvedConvId,
                 role: 'assistant',
                 content: accumulatedReply,
                 attachments: [],
@@ -576,7 +572,6 @@ export default function App() {
             attachments: payload.attachments,
             audioUploadId: payload.audioUploadId,
             audioDurationSec: payload.audioDurationSec,
-            linkPreviews: payload.linkPreviews,
           });
         }
       }
@@ -588,15 +583,18 @@ export default function App() {
 
   const handleSendMessage = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
-    if ((!text && attachments.length === 0 && linkPreviews.length === 0) || isStreaming) return;
+    if ((!text && attachments.length === 0) || isStreaming) return;
+
+    if (text && containsUrl(text)) {
+      setChatError("Pasting or sending URLs is not allowed in AMI'S AI. Please remove any links and type your question directly.");
+      return;
+    }
 
     const currentAttachments = [...attachments];
-    const currentLinks = [...linkPreviews];
     const userMessageId = crypto.randomUUID();
 
     if (!overrideText) setInput('');
     setAttachments([]);
-    setLinkPreviews([]);
     setChatError(null);
     setLastFailedSend(null);
 
@@ -606,19 +604,23 @@ export default function App() {
       role: 'user',
       content: text,
       attachments: currentAttachments,
-      linkPreviews: currentLinks,
+      linkPreviews: [],
       personality_id: activePersonalityId,
       created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, optimisticUserMsg]);
 
     let convId = activeConversationId;
+    if (!convId && creatingConvPromiseRef.current) {
+      try {
+        convId = await creatingConvPromiseRef.current;
+      } catch {
+        convId = null;
+      }
+    }
     if (!convId) {
       try {
         convId = await createFreshConversation(text || 'New Conversation', activePersonalityId);
-        setMessages((prev) =>
-          prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
-        );
       } catch (err) {
         setChatError(err instanceof Error ? err.message : 'Could not create conversation.');
         setLastFailedSend({
@@ -626,18 +628,20 @@ export default function App() {
           userMessageId,
           message: text,
           attachments: currentAttachments,
-          linkPreviews: currentLinks,
         });
         return;
       }
     }
+
+    setMessages((prev) =>
+      prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
+    );
 
     await executeChatStream({
       conversationId: convId,
       userMessageId,
       message: text,
       attachments: currentAttachments,
-      linkPreviews: currentLinks,
     });
   };
 
@@ -667,12 +671,16 @@ export default function App() {
     setMessages((prev) => [...prev, optimisticMsg]);
 
     let convId = activeConversationId;
+    if (!convId && creatingConvPromiseRef.current) {
+      try {
+        convId = await creatingConvPromiseRef.current;
+      } catch {
+        convId = null;
+      }
+    }
     if (!convId) {
       try {
         convId = await createFreshConversation(transcript || 'Voice Message', activePersonalityId);
-        setMessages((prev) =>
-          prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
-        );
       } catch (err) {
         setChatError(err instanceof Error ? err.message : 'Could not create conversation.');
         setLastFailedSend({
@@ -687,6 +695,10 @@ export default function App() {
       }
     }
 
+    setMessages((prev) =>
+      prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
+    );
+
     await executeChatStream({
       conversationId: convId,
       userMessageId,
@@ -700,6 +712,10 @@ export default function App() {
   const handleEditMessageSubmit = async (msgId: string) => {
     if (!editingMsgText.trim() || isStreaming || !activeConversationId) return;
     const updatedText = editingMsgText.trim();
+    if (containsUrl(updatedText)) {
+      setChatError("Pasting or sending URLs is not allowed in AMI'S AI. Please remove any links and try again.");
+      return;
+    }
     setEditingMsgId(null);
     await executeChatStream({
       conversationId: activeConversationId,
@@ -740,6 +756,7 @@ export default function App() {
     setSpeakingMsgId(msg.id);
 
     try {
+      const token = getSessionToken();
       const res = await fetch('/api/audio/tts', {
         method: 'POST',
         credentials: 'include',
@@ -747,6 +764,7 @@ export default function App() {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
           'X-AMI-Workspace': getWorkspaceId(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           text: msg.content,
@@ -781,27 +799,39 @@ export default function App() {
   };
 
   const handleRenameConversation = async (id: string, title: string) => {
-    await apiJson(`/api/conversations/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ title }),
-    });
-    loadConversations();
+    try {
+      await apiJson(`/api/conversations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title }),
+      });
+      loadConversations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not rename conversation.');
+    }
   };
 
   const handleTogglePin = async (id: string, isPinned: boolean) => {
-    await apiJson(`/api/conversations/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isPinned }),
-    });
-    loadConversations();
+    try {
+      await apiJson(`/api/conversations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isPinned }),
+      });
+      loadConversations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update pin state.');
+    }
   };
 
   const handleChangeFolder = async (id: string, folder: string) => {
-    await apiJson(`/api/conversations/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ folder }),
-    });
-    loadConversations();
+    try {
+      await apiJson(`/api/conversations/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ folder }),
+      });
+      loadConversations();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not move conversation.');
+    }
   };
 
   const handleShareConversation = async (id: string) => {
@@ -819,29 +849,44 @@ export default function App() {
   };
 
   const handleDeleteConversation = async (id: string) => {
-    await apiJson(`/api/conversations/${id}`, { method: 'DELETE' });
-    if (activeConversationId === id) {
-      handleNewChat();
+    try {
+      await apiJson(`/api/conversations/${id}`, { method: 'DELETE' });
+      if (activeConversationId === id) {
+        await handleNewChat();
+      }
+      loadConversations();
+      showToast('Conversation deleted.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete conversation.');
     }
-    loadConversations();
-    showToast('Conversation deleted.');
   };
 
   const handleContinueToolInChat = async (prompt: string, result: string, toolName: string) => {
-    const convRes = await apiJson<{ conversation: Conversation }>('/api/conversations', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: `${toolName}: ${prompt.slice(0, 32)}`,
-        personalityId: activePersonalityId,
-        folder: 'Work',
-      }),
-    });
-    setActiveConversationId(convRes.conversation.id);
-    setActiveView('chat');
-    await executeChatStream({
-      conversationId: convRes.conversation.id,
-      message: `I used the ${toolName} with this prompt:\n"${prompt}"\n\nIt produced:\n${result}\n\nLet's refine or build on this together.`,
-    });
+    try {
+      const convId = await createFreshConversation(`${toolName}: ${prompt.slice(0, 32)}`, activePersonalityId);
+      const followUpMessage = `I used the ${toolName} with this prompt:\n"${prompt}"\n\nIt produced:\n${result}\n\nLet's refine or build on this together.`;
+      const userMessageId = crypto.randomUUID();
+      setMessages([
+        {
+          id: userMessageId,
+          conversation_id: convId,
+          role: 'user',
+          content: followUpMessage,
+          attachments: [],
+          linkPreviews: [],
+          personality_id: activePersonalityId,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      setActiveView('chat');
+      await executeChatStream({
+        conversationId: convId,
+        userMessageId,
+        message: followUpMessage,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not continue in chat.');
+    }
   };
 
   // Public Shared Conversation View
@@ -895,7 +940,7 @@ export default function App() {
   }
 
   const currentSuggestions =
-    SUGGESTIONS_BY_PERSONALITY[activePersonalityId] || SUGGESTIONS_BY_PERSONALITY.friendly;
+    SUGGESTIONS_BY_PERSONALITY[activePersonalityId] || SUGGESTIONS_BY_PERSONALITY.savage;
 
   return (
     <div className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
@@ -1405,6 +1450,15 @@ export default function App() {
                                 rows={3}
                                 value={editingMsgText}
                                 onChange={(e) => setEditingMsgText(e.target.value)}
+                                onPaste={(e) => {
+                                  const pasted = e.clipboardData?.getData('text') || '';
+                                  if (pasted && containsUrl(pasted)) {
+                                    e.preventDefault();
+                                    const msg = "Pasting URLs is not allowed in AMI'S AI.";
+                                    setChatError(msg);
+                                    showToast(msg);
+                                  }
+                                }}
                                 className="w-full px-3 py-2 rounded-lg bg-white text-slate-900 text-sm focus:outline-none"
                               />
                               <div className="flex justify-end gap-2">
@@ -1535,6 +1589,13 @@ export default function App() {
                           onClick={async () => {
                             const retryPayload = lastFailedSend;
                             let convId = retryPayload.conversationId;
+                            if (!convId && creatingConvPromiseRef.current) {
+                              try {
+                                convId = await creatingConvPromiseRef.current;
+                              } catch {
+                                convId = null;
+                              }
+                            }
                             if (!convId) {
                               try {
                                 convId = await createFreshConversation(retryPayload.message, activePersonalityId);
@@ -1587,64 +1648,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Pending Link Previews */}
-                {linkPreviews.length > 0 && (
-                  <div className="space-y-2">
-                    {linkPreviews.map((lp, idx) => (
-                      <LinkPreviewCard
-                        key={idx}
-                        preview={lp}
-                        compact
-                        onRemove={() => setLinkPreviews((prev) => prev.filter((_, i) => i !== idx))}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {/* Inline Link Preview Input Bar */}
-                {showLinkInput && (
-                  <form
-                    onSubmit={handleFetchLinkPreview}
-                    className="flex flex-col sm:flex-row gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80"
-                  >
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <Globe className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
-                      <input
-                        type="text"
-                        value={linkUrlInput}
-                        onChange={(e) => {
-                          setLinkUrlInput(e.target.value);
-                          setLinkError(null);
-                        }}
-                        placeholder="Paste website URL (e.g. https://example.com)..."
-                        className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="submit"
-                        disabled={linkLoading || !linkUrlInput.trim()}
-                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium disabled:opacity-50"
-                      >
-                        {linkLoading ? 'Fetching...' : 'Attach Preview'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowLinkInput(false);
-                          setLinkError(null);
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                    {linkError && (
-                      <p className="text-xs text-rose-600 dark:text-rose-400 sm:col-span-2">{linkError}</p>
-                    )}
-                  </form>
-                )}
-
                 {/* Voice Recorder Mode OR Text Composer */}
                 {showRecorder ? (
                   <VoiceRecorder
@@ -1658,13 +1661,23 @@ export default function App() {
                       rows={messages.length === 0 ? 3 : 2}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.getData('text') || '';
+                        if (pasted && containsUrl(pasted)) {
+                          e.preventDefault();
+                          const msg =
+                            "Pasting URLs is not allowed in AMI'S AI. Please type your question or upload a file instead.";
+                          setChatError(msg);
+                          showToast(msg);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (settings.enterToSend && e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
                           handleSendMessage();
                         }
                       }}
-                      placeholder={`Message ${activePersonality.name}... (paste URLs, upload files, or record voice)`}
+                      placeholder={`Message ${activePersonality.name}... (upload files or record voice)`}
                       className="w-full px-3 py-1.5 bg-transparent text-sm sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none resize-none max-h-48"
                     />
                     <div className="flex items-center justify-between gap-2 pt-1.5 px-1">
@@ -1685,18 +1698,6 @@ export default function App() {
                           className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
                         >
                           <Paperclip className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowLinkInput((v) => !v)}
-                          title="Fetch website link preview"
-                          className={`p-2 rounded-xl transition-colors ${
-                            showLinkInput
-                              ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-600'
-                              : 'text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <Link2 className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -1735,10 +1736,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleSendMessage()}
-                            disabled={
-                              (!input.trim() && attachments.length === 0 && linkPreviews.length === 0) ||
-                              uploadingFile
-                            }
+                            disabled={(!input.trim() && attachments.length === 0) || uploadingFile}
                             title="Send message"
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors disabled:opacity-40"
                           >

@@ -34,7 +34,6 @@ import {
   streamToolResponse,
   transcribeAudioBuffer,
 } from './server/gemini.ts';
-import { fetchLinkPreview } from './server/linkPreview.ts';
 
 dotenv.config();
 initDatabase();
@@ -106,13 +105,13 @@ function getOrInitSettings(ownerKey: string) {
         owner_key, theme, default_personality_id, custom_personality_prompt,
         voice_name, voice_speed, voice_volume, auto_speak_voice, language,
         stream_responses, enter_to_send, save_history, notifications_enabled, updated_at
-      ) VALUES (?, 'light', 'friendly', '', 'Kore', 1.0, 1.0, 1, 'en', 1, 1, 1, 1, ?)
+      ) VALUES (?, 'light', 'savage', '', 'Kore', 1.0, 1.0, 1, 'en', 1, 1, 1, 1, ?)
     `).run(ownerKey, now);
     row = db.prepare('SELECT * FROM user_settings WHERE owner_key = ?').get(ownerKey) as Record<string, unknown>;
   }
   return {
     theme: (row.theme as string) || 'light',
-    defaultPersonalityId: (row.default_personality_id as string) || 'friendly',
+    defaultPersonalityId: (row.default_personality_id as string) || 'savage',
     customPersonalityPrompt: (row.custom_personality_prompt as string) || '',
     voiceName: (row.voice_name as string) || 'Kore',
     voiceSpeed: Number(row.voice_speed ?? 1.0),
@@ -187,9 +186,8 @@ function incrementUsage(req: Request, tokenEstimate: number) {
   }
 }
 
-function extractUrls(text: string): string[] {
-  const matches = text.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/gi) || [];
-  return Array.from(new Set(matches.map((u) => u.replace(/[),.;!?]+$/, '')))).slice(0, 2);
+function containsDisallowedUrl(text: string): boolean {
+  return /(?:https?:\/\/|ftp:\/\/|www\.)\S+/i.test(text);
 }
 
 // ---------- PUBLIC STATUS & DISCOVERY ROUTES ----------
@@ -683,7 +681,7 @@ app.post('/api/conversations', (req, res) => {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const title = String(req.body?.title || 'New Conversation').trim().slice(0, 120) || 'New Conversation';
-  const personalityId = String(req.body?.personalityId || settings.defaultPersonalityId || 'friendly');
+  const personalityId = String(req.body?.personalityId || settings.defaultPersonalityId || 'savage');
   const customPrompt = String(req.body?.customPersonalityPrompt ?? settings.customPersonalityPrompt ?? '');
   const folder = String(req.body?.folder || 'General').trim().slice(0, 40) || 'General';
 
@@ -884,6 +882,7 @@ app.get('/api/uploads/:id', (req, res) => {
     | {
         id: string;
         owner_key: string;
+        user_id: string | null;
         original_name: string;
         mime_type: string;
         storage_filename: string;
@@ -893,7 +892,12 @@ app.get('/api/uploads/:id', (req, res) => {
   if (!row) {
     return res.status(404).json({ error: 'File not found.' });
   }
-  if (row.owner_key !== ownerKey && req.user?.role !== 'admin') {
+  const canAccessUpload =
+    row.owner_key === ownerKey ||
+    (req.user && row.user_id === req.user.id) ||
+    (req.user && req.workspaceKey && row.owner_key === req.workspaceKey && !row.user_id) ||
+    req.user?.role === 'admin';
+  if (!canAccessUpload) {
     return res.status(403).json({ error: 'Access denied.' });
   }
 
@@ -963,20 +967,10 @@ app.post('/api/audio/tts', async (req, res) => {
   }
 });
 
-// ---------- LINK PREVIEW ----------
+// ---------- LINK PREVIEW (DISABLED) ----------
 
-app.post('/api/link-preview', async (req, res) => {
-  const url = String(req.body?.url || '').trim();
-  if (!url) {
-    return res.status(400).json({ error: 'Please provide a URL to preview.' });
-  }
-  try {
-    const preview = await fetchLinkPreview(url);
-    res.json({ preview });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not fetch link preview.';
-    res.status(400).json({ error: message });
-  }
+app.post('/api/link-preview', (_req, res) => {
+  return res.status(403).json({ error: "Pasting or previewing URLs is disabled in AMI'S AI." });
 });
 
 // ---------- AI CHAT STREAMING ENGINE ----------
@@ -1016,6 +1010,12 @@ app.post('/api/chat/stream', async (req, res) => {
     regenerateFromMessageId = null,
   } = req.body || {};
 
+  if (typeof message === 'string' && containsDisallowedUrl(message)) {
+    return res.status(400).json({
+      error: "Pasting or sending URLs is not allowed in AMI'S AI. Please remove any links and type your question directly.",
+    });
+  }
+
   let convId = typeof conversationId === 'string' && conversationId.trim() ? conversationId.trim() : undefined;
   let conv: Record<string, unknown> | undefined;
   if (convId) {
@@ -1033,7 +1033,7 @@ app.post('/api/chat/stream', async (req, res) => {
     const now = new Date().toISOString();
     const rawTitle = String(message || 'Voice Message').trim().replace(/\s+/g, ' ').slice(0, 48);
     const title = rawTitle || 'New Conversation';
-    const activePersonality = personalityId || settings.defaultPersonalityId || 'friendly';
+    const activePersonality = personalityId || settings.defaultPersonalityId || 'savage';
     const activeCustom =
       typeof customPersonalityPrompt === 'string'
         ? customPersonalityPrompt
@@ -1057,7 +1057,7 @@ app.post('/api/chat/stream', async (req, res) => {
     );
   }
 
-  const activePersonalityId = (personalityId || conv.personality_id || 'friendly') as string;
+  const activePersonalityId = (personalityId || conv.personality_id || 'savage') as string;
   const activeCustomPrompt =
     typeof customPersonalityPrompt === 'string'
       ? customPersonalityPrompt
@@ -1096,25 +1096,11 @@ app.post('/api/chat/stream', async (req, res) => {
 
     const now = new Date().toISOString();
     if (!existingMsg) {
-      // New user message: auto-detect URLs if no explicit previews passed
-      let resolvedPreviews = Array.isArray(linkPreviews) ? linkPreviews : [];
       const textMsg = String(message || '').trim();
-      if (resolvedPreviews.length === 0 && textMsg) {
-        const urls = extractUrls(textMsg);
-        for (const u of urls) {
-          try {
-            const p = await fetchLinkPreview(u);
-            resolvedPreviews.push(p);
-          } catch {
-            // Non-blocking if URL cannot be previewed
-          }
-        }
-      }
-
       const userMsgId = cleanClientMsgId || crypto.randomUUID();
       db.prepare(`
         INSERT INTO messages (id, conversation_id, role, content, attachments_json, audio_upload_id, audio_duration_sec, link_previews_json, personality_id, model, token_estimate, created_at)
-        VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, 'user', ?, ?, ?, ?, '[]', ?, ?, ?, ?)
       `).run(
         userMsgId,
         convId!,
@@ -1122,7 +1108,6 @@ app.post('/api/chat/stream', async (req, res) => {
         JSON.stringify(Array.isArray(attachments) ? attachments : []),
         audioUploadId || null,
         audioDurationSec || null,
-        JSON.stringify(resolvedPreviews),
         activePersonalityId,
         cfg.default_model || 'gemini-4-hydrogen',
         Math.ceil(textMsg.length / 4),
@@ -1192,6 +1177,10 @@ app.post('/api/chat/stream', async (req, res) => {
     const assistantMsgId = crypto.randomUUID();
     const tokenEst = Math.ceil(fullReply.length / 4);
     const now = new Date().toISOString();
+
+    if (!fullReply.trim() && !abortController.signal.aborted) {
+      throw new Error('The AI returned an empty response. Please try again.');
+    }
 
     if (fullReply.trim()) {
       db.prepare(`
@@ -1658,8 +1647,12 @@ app.delete('/api/admin/errors', requireAdmin, (_req, res) => {
 
 // ---------- VITE / STATIC SERVING ----------
 
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1680,4 +1673,9 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export { app };
+export default app;

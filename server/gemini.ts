@@ -8,13 +8,14 @@ export function isGeminiConfigured(): boolean {
   return Boolean(key && key !== 'MY_GEMINI_API_KEY' && key.length > 10);
 }
 
-export function getGeminiClient(): GoogleGenAI {
+export function getGeminiClient(apiVersion?: string): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error('GEMINI_API_KEY is not configured. Add a valid key in Settings > Secrets.');
   }
   return new GoogleGenAI({
     apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -59,11 +60,6 @@ function isTransientUnavailable(err: unknown): boolean {
     msg.includes('429') ||
     msg.includes('RESOURCE_EXHAUSTED')
   );
-}
-
-function isRateLimited(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err || '');
-  return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
 }
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -192,55 +188,112 @@ async function* streamWithRetry(
   thinkingLevelStr: string | undefined,
   signal?: AbortSignal
 ) {
-  const attempts: Array<{ model: string; delayMs: number }> = [
-    { model: primaryModel, delayMs: 0 },
-    { model: primaryModel, delayMs: 700 },
+  const attempts: Array<{ model: string; delayMs: number; firstTokenTimeoutMs: number }> = [
+    { model: primaryModel, delayMs: 0, firstTokenTimeoutMs: 12000 },
     ...(primaryModel !== 'gemini-3.1-flash-lite'
-      ? [{ model: 'gemini-3.1-flash-lite', delayMs: 300 }]
-      : []),
+      ? [
+          { model: 'gemini-3.1-flash-lite', delayMs: 400, firstTokenTimeoutMs: 18000 },
+          { model: 'gemini-3.1-flash-lite', delayMs: 1500, firstTokenTimeoutMs: 20000 },
+        ]
+      : [
+          { model: primaryModel, delayMs: 400, firstTokenTimeoutMs: 18000 },
+          { model: primaryModel, delayMs: 1500, firstTokenTimeoutMs: 20000 },
+        ]),
   ];
 
   let lastError: unknown = null;
   for (let i = 0; i < attempts.length; i++) {
     if (signal?.aborted) return;
-    const { model, delayMs } = attempts[i];
+    const { model, delayMs, firstTokenTimeoutMs } = attempts[i];
     if (delayMs > 0) {
       await new Promise((r) => setTimeout(r, delayMs));
     }
+
+    const attemptController = new AbortController();
+    const onParentAbort = () => attemptController.abort();
+    if (signal) {
+      if (signal.aborted) return;
+      signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+
+    let yieldedAny = false;
+    const deadline = Date.now() + firstTokenTimeoutMs;
+    const raceBeforeFirstToken = <T,>(promise: Promise<T>): Promise<T> => {
+      const remaining = Math.max(100, deadline - Date.now());
+      return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          attemptController.abort();
+          reject(new Error('FIRST_TOKEN_TIMEOUT'));
+        }, remaining);
+        promise.then(
+          (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+      });
+    };
+
     try {
       const thinkingConfig =
         model === 'gemini-4-hydrogen'
           ? { thinkingLevel: getConfiguredThinkingLevel(thinkingLevelStr) }
           : undefined;
 
-      const responseStream = await ai.models.generateContentStream({
-        model,
-        contents: contents as Parameters<typeof ai.models.generateContentStream>[0]['contents'],
-        config: {
-          systemInstruction,
-          ...(thinkingConfig ? { thinkingConfig } : {}),
-        },
-      });
+      const responseStream = await raceBeforeFirstToken(
+        ai.models.generateContentStream({
+          model,
+          contents: contents as Parameters<typeof ai.models.generateContentStream>[0]['contents'],
+          config: {
+            systemInstruction,
+            abortSignal: attemptController.signal,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
+          },
+        })
+      );
 
-      let yieldedAny = false;
-      for await (const chunk of responseStream) {
-        if (signal?.aborted) break;
-        if (chunk.text) {
+      const iterator = responseStream[Symbol.asyncIterator]();
+      while (true) {
+        if (signal?.aborted) {
+          await iterator.return?.(undefined).catch(() => {});
+          break;
+        }
+        const step = yieldedAny
+          ? await iterator.next(undefined)
+          : await raceBeforeFirstToken(iterator.next(undefined));
+        if (step.done) break;
+        const chunk = step.value;
+        if (chunk?.text) {
           yieldedAny = true;
           yield chunk.text;
         }
       }
+
       if (yieldedAny || signal?.aborted) return;
-      return;
+      if (i === attempts.length - 1) {
+        if (attemptController.signal.aborted) {
+          throw new Error('The AI service took too long to respond. Please retry in a moment.');
+        }
+        throw new Error('The AI returned an empty response. Please try again.');
+      }
     } catch (err) {
       lastError = err;
-      if (!isTransientUnavailable(err) || i === attempts.length - 1) {
+      const errMsg = err instanceof Error ? err.message : String(err || '');
+      const timedOutBeforeFirstToken =
+        !yieldedAny && !signal?.aborted && (errMsg === 'FIRST_TOKEN_TIMEOUT' || attemptController.signal.aborted);
+      const retryable = timedOutBeforeFirstToken || isTransientUnavailable(err);
+      if (!retryable || i === attempts.length - 1 || yieldedAny) {
+        if (timedOutBeforeFirstToken) {
+          throw new Error('The AI service took too long to respond. Please retry in a moment.');
+        }
         throw new Error(formatGeminiError(err));
       }
-      // On 429 rate limit, skip retrying the same rate-limited model and jump straight to fallback
-      if (isRateLimited(err) && i === 0 && attempts.length > 2) {
-        i = 1;
-      }
+    } finally {
+      signal?.removeEventListener('abort', onParentAbort);
     }
   }
   if (lastError) {
@@ -337,29 +390,48 @@ export async function* streamToolResponse(params: {
 }
 
 export async function transcribeAudioBuffer(buffer: Buffer, mimeType: string): Promise<string> {
-  const ai = getGeminiClient();
   const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm';
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-transcribe',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: cleanMime,
-              data: buffer.toString('base64'),
-            },
-          },
-          {
-            text: 'Transcribe this audio accurately into clean text. Preserve punctuation and natural phrasing. If silent or unclear, briefly note [inaudible].',
-          },
-        ],
+  const parts = [
+    {
+      inlineData: {
+        mimeType: cleanMime,
+        data: buffer.toString('base64'),
       },
-    });
-    return (response.text || '').trim();
-  } catch (err) {
-    throw new Error(formatGeminiError(err));
+    },
+    {
+      text: 'Transcribe this audio accurately into clean text. Preserve punctuation and natural phrasing. If silent or unclear, briefly note [inaudible].',
+    },
+  ];
+
+  const attempts: Array<{ model: string; apiVersion?: string; delayMs: number }> = [
+    { model: 'gemini-3.5-transcribe', apiVersion: 'v1beta', delayMs: 0 },
+    { model: 'gemini-3.1-flash-lite', delayMs: 300 },
+    { model: 'gemini-4-hydrogen', delayMs: 700 },
+    { model: 'gemini-3.1-flash-lite', delayMs: 1800 },
+  ];
+  let lastErr: unknown = null;
+  for (const { model, apiVersion, delayMs } of attempts) {
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    try {
+      const ai = getGeminiClient(apiVersion);
+      const response = await ai.models.generateContent({
+        model,
+        contents: { parts },
+      });
+      return (response.text || '').trim();
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err || '');
+      const isModelUnsupported =
+        msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('not found') || msg.includes('is not supported');
+      if (!isModelUnsupported && !isTransientUnavailable(err)) {
+        throw new Error(formatGeminiError(err));
+      }
+    }
   }
+  throw new Error(formatGeminiError(lastErr));
 }
 
 export async function generateSpeechWav(params: {
@@ -367,7 +439,7 @@ export async function generateSpeechWav(params: {
   voiceName?: string;
   personalityId?: string;
 }): Promise<Buffer> {
-  const ai = getGeminiClient();
+  const ai = getGeminiClient('v1beta');
   const allowedVoices = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
   const voiceName = params.voiceName && allowedVoices.has(params.voiceName) ? params.voiceName : 'Kore';
 
@@ -390,40 +462,59 @@ export async function generateSpeechWav(params: {
     throw new Error('No speakable text provided.');
   }
 
-  try {
-    const response = await ai.models.generateContent({
+  const attempts = [
+    {
       model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: cleanText,
-              speechMetadata: {
-                style: personality?.voice_style_hint || 'Clear, warm, natural AI assistant voice',
-              },
+      includeSpeechMetadata: true,
+    },
+    {
+      model: 'gemini-3.8-flash-lite-tts',
+      includeSpeechMetadata: false,
+    },
+  ];
+
+  let lastErr: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const styleHint = personality?.voice_style_hint || 'Clear, warm, natural AI assistant voice';
+      const part = attempt.includeSpeechMetadata
+        ? { text: cleanText, speechMetadata: { style: styleHint } }
+        : { text: cleanText };
+
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: [
+          {
+            role: 'user',
+            parts: [part],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
           },
         },
-      },
-    });
+      });
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!base64Audio) {
-      throw new Error('TTS model returned no audio data.');
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!base64Audio) {
+        throw new Error('TTS model returned no audio data.');
+      }
+      return Buffer.from(base64Audio, 'base64');
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (attempt.includeSpeechMetadata && (msg.includes('speechMetadata') || msg.includes('INVALID_ARGUMENT'))) {
+        continue;
+      }
+      break;
     }
-    return Buffer.from(base64Audio, 'base64');
-  } catch (err) {
-    const msg = formatGeminiError(err);
-    logPlatformError('tts', msg);
-    throw new Error(msg);
   }
+
+  const msg = formatGeminiError(lastErr);
+  logPlatformError('tts', msg);
+  throw new Error(msg);
 }

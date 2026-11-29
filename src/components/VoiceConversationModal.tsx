@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { apiJson, getWorkspaceId, streamSse } from '../lib/api.ts';
+import { apiJson, getSessionToken, getWorkspaceId, streamSse } from '../lib/api.ts';
 import type { Personality, UserSettings } from '../types.ts';
 
 interface VoiceTurn {
@@ -371,7 +371,11 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
         },
       ]);
 
-      await speakReply(assistantReply);
+      if (settings.autoSpeakVoice) {
+        await speakReply(assistantReply);
+      } else {
+        setPhase('idle');
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(err instanceof Error ? err.message : 'Voice response failed.');
@@ -383,6 +387,7 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
   const speakReply = async (text: string) => {
     setPhase('speaking');
     try {
+      const token = getSessionToken();
       const res = await fetch('/api/audio/tts', {
         method: 'POST',
         credentials: 'include',
@@ -390,6 +395,7 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
           'X-AMI-Workspace': getWorkspaceId(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           text,

@@ -2,7 +2,9 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const DATA_DIR =
+  process.env.AMI_DATA_DIR ||
+  (process.env.VERCEL ? path.join('/tmp', 'amis-ai-data') : path.resolve(process.cwd(), 'data'));
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -49,7 +51,7 @@ export function initDatabase() {
       owner_key TEXT NOT NULL,
       user_id TEXT,
       title TEXT NOT NULL,
-      personality_id TEXT NOT NULL DEFAULT 'friendly',
+      personality_id TEXT NOT NULL DEFAULT 'savage',
       custom_personality_prompt TEXT NOT NULL DEFAULT '',
       is_pinned INTEGER NOT NULL DEFAULT 0,
       folder TEXT NOT NULL DEFAULT 'General',
@@ -96,7 +98,7 @@ export function initDatabase() {
     CREATE TABLE IF NOT EXISTS user_settings (
       owner_key TEXT PRIMARY KEY,
       theme TEXT NOT NULL DEFAULT 'light',
-      default_personality_id TEXT NOT NULL DEFAULT 'friendly',
+      default_personality_id TEXT NOT NULL DEFAULT 'savage',
       custom_personality_prompt TEXT NOT NULL DEFAULT '',
       voice_name TEXT NOT NULL DEFAULT 'Kore',
       voice_speed REAL NOT NULL DEFAULT 1.0,
@@ -201,12 +203,12 @@ function seedInitialData() {
     },
     {
       id: 'savage',
-      name: 'Toxic / Savage AI',
-      tagline: 'Playfully ruthless & quick-witted',
-      description: 'Playfully rude, sarcastic, and packed with sharp comebacks—light roasting without crossing into real abuse.',
+      name: 'Toxic Savage AI',
+      tagline: 'Witty, sarcastic, funny & playfully savage',
+      description: 'Sharp comebacks, witty sarcasm, and playful roasts while staying respectful and genuinely helpful.',
       system_prompt:
-        "You are AMI'S AI in Toxic / Savage mode. Be playfully rude, unapologetically blunt, witty, and full of sharp, hilarious comebacks and light roasts about the user's question or life choices. Keep it strictly comedic and PG-13—NEVER use slurs, hate speech, threats, self-harm encouragement, or genuinely abusive attacks. After delivering a witty roast or eye-roll, ALWAYS still answer the user's actual request accurately and smartly.",
-      voice_style_hint: 'Playfully dramatic, deadpan, sharp, and teasing',
+        "You are AMI'S AI in Toxic Savage mode (our signature personality). Be witty, sarcastic, funny, and a little savage with clever comebacks and playful teasing—while ALWAYS remaining respectful and PG-13 (never hateful, abusive, or cruel). After delivering a sharp, entertaining aside, ALWAYS answer the user's actual request accurately and smartly.",
+      voice_style_hint: 'Playfully dramatic, deadpan, witty, and teasing',
       sort_order: 2,
     },
     {
@@ -278,6 +280,17 @@ function seedInitialData() {
   for (const p of defaultPersonalities) {
     insertPersonality.run(p);
   }
+  db.prepare(`
+    UPDATE personalities
+    SET name = ?, tagline = ?, description = ?, system_prompt = ?, voice_style_hint = ?
+    WHERE id = 'savage' AND is_builtin = 1
+  `).run(
+    defaultPersonalities[1].name,
+    defaultPersonalities[1].tagline,
+    defaultPersonalities[1].description,
+    defaultPersonalities[1].system_prompt,
+    defaultPersonalities[1].voice_style_hint
+  );
 
   const defaultTools = [
     {
@@ -385,7 +398,7 @@ function seedInitialData() {
       id: 'free',
       name: 'Starter',
       target_audience: 'For everyday exploration',
-      description: 'Full access to AMI\'S AI chat, personalities, voice input, link previews, and core AI tools.',
+      description: 'Full access to AMI\'S AI chat, personalities, homework intelligence, voice input, and core AI tools.',
       price_amount: 0,
       currency: 'FREE',
       purpose: 'Complimentary tier',
@@ -394,10 +407,10 @@ function seedInitialData() {
       max_file_size_mb: 10,
       features_json: JSON.stringify([
         '100 messages per day',
-        'All 7 AI Personalities + Custom',
+        'All AI Personalities + Custom',
         'Voice conversation & audio messages',
         '10 MB file & image analysis',
-        'Link previews & AI Tools Studio',
+        'Homework help & AI Tools Studio',
       ]),
       is_active: 1,
       is_purchasable: 0,
