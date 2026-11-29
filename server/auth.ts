@@ -2,12 +2,36 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from './db.ts';
 
-const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+let cachedSessionSecret: string | null = null;
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : EPHEMERAL_SECRET;
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (cachedSessionSecret) return cachedSessionSecret;
+
+  try {
+    const row = db.prepare("SELECT value FROM platform_config WHERE key = 'session_secret'").get() as
+      | { value: string }
+      | undefined;
+    if (row?.value && row.value.length >= 32) {
+      cachedSessionSecret = row.value;
+      return cachedSessionSecret;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    db.prepare(`
+      INSERT INTO platform_config (key, value) VALUES ('session_secret', ?)
+      ON CONFLICT(key) DO NOTHING
+    `).run(generated);
+    const saved = db.prepare("SELECT value FROM platform_config WHERE key = 'session_secret'").get() as
+      | { value: string }
+      | undefined;
+    cachedSessionSecret = saved?.value || generated;
+    return cachedSessionSecret;
+  } catch {
+    cachedSessionSecret = crypto.randomBytes(32).toString('hex');
+    return cachedSessionSecret;
+  }
 }
 
 export interface AuthUser {
@@ -29,6 +53,7 @@ declare global {
     interface Request {
       user?: AuthUser | null;
       ownerKey?: string;
+      workspaceKey?: string;
       sessionToken?: string;
     }
   }
@@ -133,12 +158,28 @@ export function verifySameOriginForCookieMutation(req: Request, res: Response, n
   if (authHeader && authHeader.startsWith('Bearer ')) {
     return next();
   }
+  // Custom AJAX header cannot be forged by cross-site HTML forms
+  if (req.headers['x-requested-with'] === 'XMLHttpRequest') {
+    return next();
+  }
   const origin = req.headers.origin;
-  const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
-  if (origin && host) {
+  const rawForwardedHost = (req.headers['x-forwarded-host'] as string) || '';
+  const candidateHosts = new Set<string>();
+  for (const part of [...rawForwardedHost.split(','), req.headers.host || '']) {
+    const trimmed = part.trim().toLowerCase();
+    if (trimmed) candidateHosts.add(trimmed);
+  }
+  if (process.env.APP_URL) {
     try {
-      const originHost = new URL(origin).host;
-      if (originHost !== host) {
+      candidateHosts.add(new URL(process.env.APP_URL).host.toLowerCase());
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  if (origin && candidateHosts.size > 0) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (!candidateHosts.has(originHost)) {
         return res.status(403).json({ error: 'Cross-origin request blocked.' });
       }
     } catch {
@@ -178,13 +219,25 @@ export function attachAuthContext(req: Request, res: Response, next: NextFunctio
     }
   }
 
-  let workspaceKey = cookies.ami_workspace_id || (req.headers['x-ami-workspace'] as string) || '';
-  if (!workspaceKey || !/^[a-zA-Z0-9_-]{12,64}$/.test(workspaceKey)) {
+  const headerWorkspace = (req.headers['x-ami-workspace'] as string) || '';
+  const cookieWorkspace = cookies.ami_workspace_id || '';
+  const isValidWorkspace = (val: string) => /^[a-zA-Z0-9_-]{12,64}$/.test(val);
+
+  let workspaceKey = '';
+  if (isValidWorkspace(headerWorkspace)) {
+    workspaceKey = headerWorkspace;
+    if (cookieWorkspace !== headerWorkspace) {
+      setCookieHeader(res, req, 'ami_workspace_id', workspaceKey, 60 * 60 * 24 * 90, true);
+    }
+  } else if (isValidWorkspace(cookieWorkspace)) {
+    workspaceKey = cookieWorkspace;
+  } else {
     workspaceKey = `ws_${crypto.randomUUID().replace(/-/g, '')}`;
     setCookieHeader(res, req, 'ami_workspace_id', workspaceKey, 60 * 60 * 24 * 90, true);
   }
 
   req.user = user;
+  req.workspaceKey = workspaceKey;
   req.ownerKey = user ? `user:${user.id}` : workspaceKey;
   next();
 }

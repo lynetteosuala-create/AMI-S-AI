@@ -15,7 +15,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { apiJson } from '../lib/api.ts';
+import { apiJson, setSessionToken } from '../lib/api.ts';
 import type { Personality, PricingPlan, ToolItem, User } from '../types.ts';
 
 interface AdminDashboardProps {
@@ -100,7 +100,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     setStatusMsg(null);
     try {
-      const res = await apiJson<{ user: User }>('/api/auth/claim-admin', {
+      const res = await apiJson<{ user: User; token?: string }>('/api/auth/claim-admin', {
         method: 'POST',
         body: JSON.stringify({
           passcode: passcode || undefined,
@@ -109,6 +109,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           password: claimPassword,
         }),
       });
+      if (res.token) setSessionToken(res.token);
       onUserUpdated(res.user);
       setStatusMsg({ type: 'ok', text: 'Administrator access activated.' });
     } catch (err) {

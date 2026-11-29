@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { apiJson, streamSse } from '../lib/api.ts';
+import { apiJson, getWorkspaceId, streamSse } from '../lib/api.ts';
 import type { Personality, UserSettings } from '../types.ts';
 
 interface VoiceTurn {
@@ -318,11 +318,26 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
     let assistantReply = '';
 
     try {
+      if (!activeConvIdRef.current) {
+        const created = await apiJson<{ conversation: { id: string } }>('/api/conversations', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: spokenText.slice(0, 48) || 'Voice Conversation',
+            personalityId: personality.id,
+            customPersonalityPrompt,
+          }),
+        });
+        activeConvIdRef.current = created.conversation.id;
+        onConversationCreated(created.conversation.id);
+      }
+
+      const userMessageId = crypto.randomUUID();
       await streamSse(
         '/api/chat/stream',
         {
           conversationId: activeConvIdRef.current,
           message: spokenText,
+          userMessageId,
           personalityId: personality.id,
           customPersonalityPrompt,
         },
@@ -374,6 +389,7 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          'X-AMI-Workspace': getWorkspaceId(),
         },
         body: JSON.stringify({
           text,

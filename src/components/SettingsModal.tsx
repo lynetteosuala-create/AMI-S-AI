@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { apiJson } from '../lib/api.ts';
+import { apiJson, setSessionToken } from '../lib/api.ts';
 import type { Personality, User, UserSettings } from '../types.ts';
 
 interface SettingsModalProps {
@@ -83,10 +83,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         authMode === 'login'
           ? { email: authEmail, password: authPassword }
           : { name: authName, email: authEmail, password: authPassword };
-      const res = await apiJson<{ user: User }>(endpoint, {
+      const res = await apiJson<{ user: User; token?: string }>(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      if (res.token) setSessionToken(res.token);
       onUserChange(res.user);
       setProfileName(res.user.name);
       setAuthPassword('');
@@ -102,6 +103,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setBusy(true);
     try {
       await apiJson('/api/auth/logout', { method: 'POST' });
+      setSessionToken(null);
       onUserChange(null);
       setAuthMessage('Signed out.');
     } finally {
@@ -157,6 +159,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         method: 'DELETE',
         body: JSON.stringify({ password: deletePassword }),
       });
+      setSessionToken(null);
       onUserChange(null);
       onHistoryCleared();
       setDeletePassword('');

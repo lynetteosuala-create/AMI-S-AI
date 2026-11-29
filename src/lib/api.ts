@@ -1,6 +1,93 @@
+const WORKSPACE_STORAGE_KEY = 'amis_ai_workspace_id';
+const SESSION_TOKEN_KEY = 'amis_ai_session_token';
+
+let memoryWorkspaceId = '';
+let memorySessionToken = '';
+
+export function getWorkspaceId(): string {
+  if (memoryWorkspaceId && /^[a-zA-Z0-9_-]{12,64}$/.test(memoryWorkspaceId)) {
+    return memoryWorkspaceId;
+  }
+  try {
+    let id =
+      window.localStorage.getItem(WORKSPACE_STORAGE_KEY) ||
+      window.sessionStorage.getItem(WORKSPACE_STORAGE_KEY) ||
+      '';
+    if (!/^[a-zA-Z0-9_-]{12,64}$/.test(id)) {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      id =
+        'ws_' +
+        Array.from(bytes)
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+    }
+    memoryWorkspaceId = id;
+    try {
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, id);
+    } catch {
+      // Ignore storage quota / iframe restrictions
+    }
+    try {
+      window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, id);
+    } catch {
+      // Ignore storage quota / iframe restrictions
+    }
+    return id;
+  } catch {
+    memoryWorkspaceId = memoryWorkspaceId || `ws_${Date.now()}_fallback`;
+    return memoryWorkspaceId;
+  }
+}
+
+export function getSessionToken(): string {
+  if (memorySessionToken) return memorySessionToken;
+  try {
+    const stored =
+      window.localStorage.getItem(SESSION_TOKEN_KEY) ||
+      window.sessionStorage.getItem(SESSION_TOKEN_KEY) ||
+      '';
+    memorySessionToken = stored;
+    return stored;
+  } catch {
+    return '';
+  }
+}
+
+export function setSessionToken(token: string | null): void {
+  memorySessionToken = token || '';
+  try {
+    if (token) {
+      window.localStorage.setItem(SESSION_TOKEN_KEY, token);
+      window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
+      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function cleanHttpErrorMessage(rawText: string, status: number): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return `Request failed (${status}).`;
+  if (trimmed.startsWith('<')) {
+    const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const label = titleMatch?.[1]?.trim() || `HTTP ${status}`;
+    return `Server returned ${label}. Please refresh the page and try again.`;
+  }
+  return trimmed;
+}
+
 export async function apiJson<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   headers.set('X-Requested-With', 'XMLHttpRequest');
+  headers.set('X-AMI-Workspace', getWorkspaceId());
+  const sessionToken = getSessionToken();
+  if (sessionToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${sessionToken}`);
+  }
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -14,7 +101,7 @@ export async function apiJson<T>(url: string, options: RequestInit = {}): Promis
   try {
     data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   } catch {
-    data = { error: text || `Request failed (${res.status})` };
+    data = { error: cleanHttpErrorMessage(text, res.status) };
   }
   if (!res.ok) {
     throw new Error((data.error as string) || `Request failed with status ${res.status}`);
@@ -30,13 +117,20 @@ export async function streamSse(
     signal?: AbortSignal;
   }
 ): Promise<void> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    'X-AMI-Workspace': getWorkspaceId(),
+  };
+  const sessionToken = getSessionToken();
+  if (sessionToken) {
+    headers.Authorization = `Bearer ${sessionToken}`;
+  }
+
   const res = await fetch(url, {
     method: 'POST',
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-    },
+    headers,
     body: JSON.stringify(body),
     signal: callbacks.signal,
   });
@@ -48,7 +142,7 @@ export async function streamSse(
       const parsed = JSON.parse(errText) as { error?: string };
       if (parsed.error) msg = parsed.error;
     } catch {
-      if (errText) msg = errText;
+      if (errText) msg = cleanHttpErrorMessage(errText, res.status);
     }
     throw new Error(msg);
   }

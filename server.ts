@@ -4,7 +4,6 @@ import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import {
   attachAuthContext,
   clearCookieHeader,
@@ -341,6 +340,22 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(403).json({ error: 'This account is suspended. Please contact the administrator.' });
   }
 
+  // Claim any unclaimed guest workspace conversations & uploads from this browser
+  const guestOwnerKey = req.ownerKey;
+  const userOwnerKey = `user:${userRow.id}`;
+  if (guestOwnerKey && !guestOwnerKey.startsWith('user:')) {
+    db.prepare('UPDATE conversations SET owner_key = ?, user_id = ? WHERE owner_key = ? AND user_id IS NULL').run(
+      userOwnerKey,
+      userRow.id,
+      guestOwnerKey
+    );
+    db.prepare('UPDATE uploads SET owner_key = ?, user_id = ? WHERE owner_key = ? AND user_id IS NULL').run(
+      userOwnerKey,
+      userRow.id,
+      guestOwnerKey
+    );
+  }
+
   const { token } = createSessionForUser(userRow.id);
   setCookieHeader(res, req, 'ami_session', token, 60 * 60 * 24 * 14, true);
 
@@ -568,21 +583,81 @@ app.get('/api/settings/export', (req, res) => {
 
 // ---------- CONVERSATIONS & CHAT HISTORY ----------
 
+function findAccessibleConversation(
+  convId: string,
+  req: Request
+): { conv?: Record<string, unknown>; status?: number; error?: string } {
+  const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(convId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!conv) {
+    return {
+      status: 404,
+      error: 'This conversation could not be found. Start a New Chat to continue.',
+    };
+  }
+
+  const ownerKey = req.ownerKey || 'guest';
+  if (conv.owner_key === ownerKey) {
+    return { conv };
+  }
+
+  if (req.user) {
+    if (conv.user_id === req.user.id) {
+      db.prepare('UPDATE conversations SET owner_key = ? WHERE id = ?').run(ownerKey, convId);
+      return { conv: { ...conv, owner_key: ownerKey } };
+    }
+    if (req.workspaceKey && conv.owner_key === req.workspaceKey && !conv.user_id) {
+      db.prepare('UPDATE conversations SET owner_key = ?, user_id = ? WHERE id = ?').run(
+        ownerKey,
+        req.user.id,
+        convId
+      );
+      return { conv: { ...conv, owner_key: ownerKey, user_id: req.user.id } };
+    }
+  }
+
+  return {
+    status: 403,
+    error: 'You do not have permission to access this conversation.',
+  };
+}
+
 app.get('/api/conversations', (req, res) => {
   const ownerKey = req.ownerKey || 'guest';
+  if (req.user && req.workspaceKey) {
+    db.prepare('UPDATE conversations SET owner_key = ?, user_id = ? WHERE owner_key = ? AND user_id IS NULL').run(
+      ownerKey,
+      req.user.id,
+      req.workspaceKey
+    );
+  }
   const q = String(req.query.q || '').trim().toLowerCase();
   const folder = String(req.query.folder || '').trim();
 
-  let rows = db
-    .prepare(
-      `SELECT c.*,
-        (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
-        (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) as message_count
-       FROM conversations c
-       WHERE c.owner_key = ?
-       ORDER BY c.is_pinned DESC, c.updated_at DESC`
-    )
-    .all(ownerKey) as Array<Record<string, unknown>>;
+  let rows = (
+    req.user
+      ? db
+          .prepare(
+            `SELECT c.*,
+              (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
+              (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) as message_count
+             FROM conversations c
+             WHERE c.owner_key = ? OR c.user_id = ?
+             ORDER BY c.is_pinned DESC, c.updated_at DESC`
+          )
+          .all(ownerKey, req.user.id)
+      : db
+          .prepare(
+            `SELECT c.*,
+              (SELECT content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) as last_message,
+              (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) as message_count
+             FROM conversations c
+             WHERE c.owner_key = ?
+             ORDER BY c.is_pinned DESC, c.updated_at DESC`
+          )
+          .all(ownerKey)
+  ) as Array<Record<string, unknown>>;
 
   if (folder && folder !== 'All') {
     rows = rows.filter((r) => r.folder === folder);
@@ -622,19 +697,16 @@ app.post('/api/conversations', (req, res) => {
 });
 
 app.get('/api/conversations/:id', (req, res) => {
-  const ownerKey = req.ownerKey || 'guest';
-  const conv = db
-    .prepare('SELECT * FROM conversations WHERE id = ? AND owner_key = ?')
-    .get(req.params.id, ownerKey) as Record<string, unknown> | undefined;
-  if (!conv) {
-    return res.status(404).json({ error: 'Conversation not found.' });
+  const lookup = findAccessibleConversation(req.params.id, req);
+  if (!lookup.conv) {
+    return res.status(lookup.status || 404).json({ error: lookup.error || 'Conversation not found.' });
   }
   const messages = db
     .prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC')
     .all(req.params.id) as Array<Record<string, unknown>>;
 
   res.json({
-    conversation: conv,
+    conversation: lookup.conv,
     messages: messages.map((m) => ({
       ...m,
       attachments: JSON.parse((m.attachments_json as string) || '[]'),
@@ -644,13 +716,11 @@ app.get('/api/conversations/:id', (req, res) => {
 });
 
 app.patch('/api/conversations/:id', (req, res) => {
-  const ownerKey = req.ownerKey || 'guest';
-  const conv = db
-    .prepare('SELECT * FROM conversations WHERE id = ? AND owner_key = ?')
-    .get(req.params.id, ownerKey) as Record<string, unknown> | undefined;
-  if (!conv) {
-    return res.status(404).json({ error: 'Conversation not found.' });
+  const lookup = findAccessibleConversation(req.params.id, req);
+  if (!lookup.conv) {
+    return res.status(lookup.status || 404).json({ error: lookup.error || 'Conversation not found.' });
   }
+  const conv = lookup.conv;
 
   const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 120) : (conv.title as string);
   const personalityId =
@@ -674,22 +744,20 @@ app.patch('/api/conversations/:id', (req, res) => {
 });
 
 app.delete('/api/conversations/:id', (req, res) => {
-  const ownerKey = req.ownerKey || 'guest';
-  const info = db.prepare('DELETE FROM conversations WHERE id = ? AND owner_key = ?').run(req.params.id, ownerKey);
-  if (info.changes === 0) {
-    return res.status(404).json({ error: 'Conversation not found.' });
+  const lookup = findAccessibleConversation(req.params.id, req);
+  if (!lookup.conv) {
+    return res.status(lookup.status || 404).json({ error: lookup.error || 'Conversation not found.' });
   }
+  db.prepare('DELETE FROM conversations WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
 app.post('/api/conversations/:id/share', (req, res) => {
-  const ownerKey = req.ownerKey || 'guest';
-  const conv = db
-    .prepare('SELECT * FROM conversations WHERE id = ? AND owner_key = ?')
-    .get(req.params.id, ownerKey) as { id: string; share_token: string | null; is_shared: number } | undefined;
-  if (!conv) {
-    return res.status(404).json({ error: 'Conversation not found.' });
+  const lookup = findAccessibleConversation(req.params.id, req);
+  if (!lookup.conv) {
+    return res.status(lookup.status || 404).json({ error: lookup.error || 'Conversation not found.' });
   }
+  const conv = lookup.conv as { id: string; share_token: string | null; is_shared: number };
 
   const enable = typeof req.body?.isShared === 'boolean' ? req.body.isShared : conv.is_shared === 0;
   const shareToken = conv.share_token || crypto.randomBytes(12).toString('hex');
@@ -937,6 +1005,7 @@ app.post('/api/chat/stream', async (req, res) => {
   const {
     conversationId,
     message,
+    userMessageId = null,
     personalityId,
     customPersonalityPrompt,
     attachments = [],
@@ -947,15 +1016,20 @@ app.post('/api/chat/stream', async (req, res) => {
     regenerateFromMessageId = null,
   } = req.body || {};
 
-  let convId = conversationId as string | undefined;
-  let conv = convId
-    ? (db.prepare('SELECT * FROM conversations WHERE id = ? AND owner_key = ?').get(convId, ownerKey) as
-        | Record<string, unknown>
-        | undefined)
-    : undefined;
+  let convId = typeof conversationId === 'string' && conversationId.trim() ? conversationId.trim() : undefined;
+  let conv: Record<string, unknown> | undefined;
+  if (convId) {
+    const lookup = findAccessibleConversation(convId, req);
+    if (lookup.status === 403) {
+      return res.status(403).json({ error: lookup.error });
+    }
+    conv = lookup.conv;
+  }
 
   if (!conv) {
-    convId = crypto.randomUUID();
+    const safeProvidedId =
+      convId && /^[a-zA-Z0-9_-]{8,64}$/.test(convId) ? convId : undefined;
+    convId = safeProvidedId || crypto.randomUUID();
     const now = new Date().toISOString();
     const rawTitle = String(message || 'Voice Message').trim().replace(/\s+/g, ' ').slice(0, 48);
     const title = rawTitle || 'New Conversation';
@@ -1010,45 +1084,61 @@ app.post('/api/chat/stream', async (req, res) => {
       }
     }
   } else {
-    // New user message: auto-detect URLs if no explicit previews passed
-    let resolvedPreviews = Array.isArray(linkPreviews) ? linkPreviews : [];
-    const textMsg = String(message || '').trim();
-    if (resolvedPreviews.length === 0 && textMsg) {
-      const urls = extractUrls(textMsg);
-      for (const u of urls) {
-        try {
-          const p = await fetchLinkPreview(u);
-          resolvedPreviews.push(p);
-        } catch {
-          // Non-blocking if URL cannot be previewed
+    const cleanClientMsgId =
+      typeof userMessageId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(userMessageId)
+        ? userMessageId
+        : null;
+    const existingMsg = cleanClientMsgId
+      ? (db
+          .prepare('SELECT id, created_at FROM messages WHERE id = ? AND conversation_id = ?')
+          .get(cleanClientMsgId, convId!) as { id: string; created_at: string } | undefined)
+      : undefined;
+
+    const now = new Date().toISOString();
+    if (!existingMsg) {
+      // New user message: auto-detect URLs if no explicit previews passed
+      let resolvedPreviews = Array.isArray(linkPreviews) ? linkPreviews : [];
+      const textMsg = String(message || '').trim();
+      if (resolvedPreviews.length === 0 && textMsg) {
+        const urls = extractUrls(textMsg);
+        for (const u of urls) {
+          try {
+            const p = await fetchLinkPreview(u);
+            resolvedPreviews.push(p);
+          } catch {
+            // Non-blocking if URL cannot be previewed
+          }
         }
       }
-    }
 
-    const userMsgId = crypto.randomUUID();
-    const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO messages (id, conversation_id, role, content, attachments_json, audio_upload_id, audio_duration_sec, link_previews_json, personality_id, model, token_estimate, created_at)
-      VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      userMsgId,
-      convId!,
-      textMsg,
-      JSON.stringify(Array.isArray(attachments) ? attachments : []),
-      audioUploadId || null,
-      audioDurationSec || null,
-      JSON.stringify(resolvedPreviews),
-      activePersonalityId,
-      cfg.default_model || 'gemini-4-hydrogen',
-      Math.ceil(textMsg.length / 4),
-      now
-    );
+      const userMsgId = cleanClientMsgId || crypto.randomUUID();
+      db.prepare(`
+        INSERT INTO messages (id, conversation_id, role, content, attachments_json, audio_upload_id, audio_duration_sec, link_previews_json, personality_id, model, token_estimate, created_at)
+        VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        userMsgId,
+        convId!,
+        textMsg,
+        JSON.stringify(Array.isArray(attachments) ? attachments : []),
+        audioUploadId || null,
+        audioDurationSec || null,
+        JSON.stringify(resolvedPreviews),
+        activePersonalityId,
+        cfg.default_model || 'gemini-4-hydrogen',
+        Math.ceil(textMsg.length / 4),
+        now
+      );
 
-    // Update conversation title if it was default "New Conversation"
-    if (conv.title === 'New Conversation' && textMsg) {
-      const smartTitle = textMsg.replace(/\s+/g, ' ').slice(0, 52);
-      db.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').run(smartTitle, now, convId!);
+      // Update conversation title if it was default "New Conversation"
+      if (conv.title === 'New Conversation' && textMsg) {
+        const smartTitle = textMsg.replace(/\s+/g, ' ').slice(0, 52);
+        db.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').run(smartTitle, now, convId!);
+      } else {
+        db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, convId!);
+      }
     } else {
+      // Retry of an existing user message: remove any partial/aborted messages after it so history ends on the user turn
+      db.prepare('DELETE FROM messages WHERE conversation_id = ? AND created_at > ?').run(convId!, existingMsg.created_at);
       db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, convId!);
     }
   }
@@ -1129,6 +1219,8 @@ app.post('/api/chat/stream', async (req, res) => {
       type: 'done',
       conversationId: convId,
       messageId: assistantMsgId,
+      personalityId: activePersonalityId,
+      usage: getUsageInfo(req),
       aborted: abortController.signal.aborted,
     });
     res.end();
@@ -1569,8 +1661,9 @@ app.delete('/api/admin/errors', requireAdmin, (_req, res) => {
 async function startServer() {
   const PORT = 3000;
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
