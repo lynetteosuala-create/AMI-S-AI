@@ -75,7 +75,10 @@ function cleanHttpErrorMessage(rawText: string, status: number): string {
   if (trimmed.startsWith('<')) {
     const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
     const label = titleMatch?.[1]?.trim() || `HTTP ${status}`;
-    return `Server returned ${label}. Please refresh the page and try again.`;
+    if (label.toUpperCase().includes('NOT_FOUND') || status === 404) {
+      return 'Backend API endpoint was not found (404). Please verify the server/API deployment.';
+    }
+    return `Backend returned HTML (${label}) instead of JSON. Please verify the API route deployment.`;
   }
   return trimmed;
 }
@@ -97,14 +100,22 @@ export async function apiJson<T>(url: string, options: RequestInit = {}): Promis
     credentials: 'include',
   });
   const text = await res.text();
-  let data: Record<string, unknown> = {};
+  let data: Record<string, unknown> | null = null;
+  let parseErrorMessage = '';
   try {
     data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   } catch {
-    data = { error: cleanHttpErrorMessage(text, res.status) };
+    parseErrorMessage = cleanHttpErrorMessage(text, res.status);
   }
   if (!res.ok) {
-    throw new Error((data.error as string) || `Request failed with status ${res.status}`);
+    throw new Error(
+      (data && typeof data.error === 'string' && data.error) ||
+        parseErrorMessage ||
+        `Request failed with status ${res.status}`
+    );
+  }
+  if (data === null) {
+    throw new Error(parseErrorMessage || 'Received an invalid non-JSON response from the server.');
   }
   return data as T;
 }
@@ -147,11 +158,17 @@ export async function streamSse(
     throw new Error(msg);
   }
 
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    throw new Error('The AI chat endpoint returned an HTML page instead of an event stream. Check API deployment.');
+  }
+
   const reader = res.body?.getReader();
   if (!reader) throw new Error('Streaming is not supported in this browser.');
 
   const decoder = new TextDecoder();
   let buffer = '';
+  let receivedAnyEvent = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -166,10 +183,15 @@ export async function streamSse(
       if (!jsonStr) continue;
       try {
         const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+        receivedAnyEvent = true;
         callbacks.onEvent(parsed);
       } catch {
         // Ignore partial line parse errors
       }
     }
+  }
+
+  if (!receivedAnyEvent && !callbacks.signal?.aborted) {
+    throw new Error('No response was received from AMI\'S AI. Please try again.');
   }
 }

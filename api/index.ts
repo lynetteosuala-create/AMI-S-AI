@@ -7,12 +7,11 @@ export default function handler(req: Request, res: Response) {
   if (qIndex !== -1) {
     const params = new URLSearchParams(rawUrl.slice(qIndex + 1));
     const rewrittenPath = params.get('__vercel_path');
-    if (rewrittenPath) {
+    if (rewrittenPath && !rewrittenPath.startsWith('/api/index')) {
       params.delete('__vercel_path');
       const remainingQuery = params.toString();
-      req.url = `${rewrittenPath.startsWith('/') ? rewrittenPath : `/${rewrittenPath}`}${
-        remainingQuery ? `?${remainingQuery}` : ''
-      }`;
+      const normalizedPath = rewrittenPath.startsWith('/') ? rewrittenPath : `/${rewrittenPath}`;
+      req.url = `${normalizedPath}${remainingQuery ? `?${remainingQuery}` : ''}`;
     }
   }
   return app(req, res);

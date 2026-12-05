@@ -7,7 +7,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  Radio,
   Search,
   Settings,
   Share2,
@@ -35,18 +34,36 @@ interface SidebarProps {
   folderFilter: string;
   onFolderFilterChange: (folder: string) => void;
   onNewChat: () => void;
+  onGoHome: () => void;
   onSelectConversation: (id: string) => void;
   onRenameConversation: (id: string, title: string) => void;
   onTogglePin: (id: string, isPinned: boolean) => void;
   onChangeFolder: (id: string, folder: string) => void;
   onShareConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
-  onOpenVoiceMode: () => void;
   onOpenSettings: (tab?: 'appearance' | 'account') => void;
   user: User | null;
 }
 
 const FOLDERS = ['All', 'General', 'Work', 'Creative', 'Study'];
+
+function formatHistoryDate(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfItem = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfItem) / (1000 * 60 * 60 * 24));
+  if (diffDays === 0) {
+    return `Today · ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  }
+  if (diffDays === 1) return 'Yesterday';
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
@@ -60,25 +77,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
   folderFilter,
   onFolderFilterChange,
   onNewChat,
+  onGoHome,
   onSelectConversation,
   onRenameConversation,
   onTogglePin,
   onChangeFolder,
   onShareConversation,
   onDeleteConversation,
-  onOpenVoiceMode,
   onOpenSettings,
   user,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [folderMenuId, setFolderMenuId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const pinned = conversations.filter((c) => c.is_pinned === 1);
   const recent = conversations.filter((c) => c.is_pinned !== 1);
 
   const startRename = (c: Conversation, e: React.MouseEvent) => {
     e.stopPropagation();
+    setConfirmDeleteId(null);
     setEditingId(c.id);
     setEditTitle(c.title);
   };
@@ -93,20 +112,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderConvItem = (c: Conversation) => {
     const isActive = activeView === 'chat' && activeConversationId === c.id;
     const isEditing = editingId === c.id;
+    const isConfirmingDelete = confirmDeleteId === c.id;
+    const dateLabel = formatHistoryDate(c.updated_at || c.created_at);
 
     return (
       <div
         key={c.id}
         onClick={() => {
-          if (!isEditing) {
+          if (!isEditing && !isConfirmingDelete) {
             onSelectConversation(c.id);
             onCloseMobile();
           }
         }}
         className={`group relative rounded-xl px-2.5 py-2 cursor-pointer transition-colors ${
           isActive
-            ? 'bg-blue-600/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
-            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
+            ? 'bg-blue-50/90 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
+            : 'text-slate-700 dark:text-slate-300 hover:bg-blue-50/50 dark:hover:bg-slate-800/70'
         }`}
       >
         {isEditing ? (
@@ -125,10 +146,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => commitRename(c.id)}
+              title="Save title"
               className="p-1 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded"
             >
               <Check className="w-3.5 h-3.5" />
             </button>
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              title="Cancel rename"
+              className="p-1 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 rounded"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : isConfirmingDelete ? (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between gap-2 py-0.5"
+          >
+            <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 truncate">
+              Delete this chat?
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  onDeleteConversation(c.id);
+                }}
+                className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium"
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(null)}
+                className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-medium"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
@@ -138,10 +196,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <p className="text-[13px] font-medium truncate">{c.title}</p>
               </div>
               <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
-                {c.folder}
+                {dateLabel}
+                {c.folder && c.folder !== 'General' ? ` · ${c.folder}` : ''}
               </p>
             </div>
-            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <div
+              className={`${
+                isActive ? 'flex' : 'hidden group-hover:flex'
+              } items-center gap-0.5 shrink-0`}
+              onClick={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
                 onClick={(e) => startRename(c, e)}
@@ -176,7 +240,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onDeleteConversation(c.id)}
+                onClick={() => {
+                  setFolderMenuId(null);
+                  setConfirmDeleteId(c.id);
+                }}
                 title="Delete"
                 className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-500 hover:text-rose-600"
               >
@@ -225,20 +292,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 border-r border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0F141F] flex flex-col transition-transform duration-200 ease-out shrink-0 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 border-r border-blue-100/80 dark:border-slate-800 bg-white/95 dark:bg-[#0F141F] flex flex-col transition-transform duration-200 ease-out shrink-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'
         }`}
       >
         {/* Top Brand Row */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-200/80 dark:border-slate-800">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-blue-100/70 dark:border-slate-800">
           <button
             type="button"
             onClick={() => {
-              onSelectView('chat');
-              onNewChat();
+              onGoHome();
               onCloseMobile();
             }}
             className="text-left"
+            title="Return to AMI'S AI home"
           >
             <AmiLogo size="sm" />
           </button>
@@ -246,7 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             title="Collapse sidebar"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <PanelLeftClose className="w-4 h-4 hidden lg:block" />
             <X className="w-4 h-4 lg:hidden" />
@@ -254,7 +321,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* New Chat + Search */}
-        <div className="p-3 space-y-2.5 border-b border-slate-200/70 dark:border-slate-800/80">
+        <div className="p-3 space-y-2.5 border-b border-blue-100/70 dark:border-slate-800/80">
           <button
             type="button"
             onClick={() => {
@@ -262,7 +329,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onNewChat();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-violet-500 hover:from-blue-700 hover:to-violet-600 text-white text-sm font-medium transition-all shadow-xs"
           >
             <Plus className="w-4 h-4" />
             <span>New Chat</span>
@@ -274,9 +341,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search conversations..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              placeholder="Search titles & messages..."
+              className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                title="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
@@ -297,8 +374,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Conversation List */}
-        <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+        {/* Chat History List */}
+        <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-3">
+          <div className="px-2.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Chat History
+            </span>
+          </div>
           {conversations.length === 0 ? (
             <div className="px-3 py-8 text-center">
               <MessageSquare className="w-6 h-6 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
@@ -318,9 +400,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
               {recent.length > 0 && (
                 <div className="space-y-1">
-                  <p className="px-2.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                    Recent
-                  </p>
+                  {pinned.length > 0 && (
+                    <p className="px-2.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                      Recent
+                    </p>
+                  )}
                   {recent.map(renderConvItem)}
                 </div>
               )}
@@ -344,17 +428,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <Wrench className="w-4 h-4" />
             <span>AI Tools Studio</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenVoiceMode();
-              onCloseMobile();
-            }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-          >
-            <Radio className="w-4 h-4 text-blue-600" />
-            <span>Live Voice Mode</span>
           </button>
           <button
             type="button"

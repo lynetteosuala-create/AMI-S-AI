@@ -9,25 +9,17 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { apiJson, getSessionToken, getWorkspaceId, streamSse } from '../lib/api.ts';
+import { apiJson } from '../lib/api.ts';
 import type { Personality, UserSettings } from '../types.ts';
-
-interface VoiceTurn {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  timestamp: string;
-}
 
 interface VoiceConversationModalProps {
   isOpen: boolean;
   onClose: () => void;
-  conversationId: string | null;
-  onConversationCreated: (id: string) => void;
   personality: Personality;
-  customPersonalityPrompt: string;
   settings: UserSettings;
   onUpdateSettings: (partial: Partial<UserSettings>) => void;
+  onSendSpokenTurn: (spokenText: string) => Promise<string | null>;
+  onInterruptStream?: () => void;
 }
 
 type SpeechRecognitionType = {
@@ -44,39 +36,37 @@ type SpeechRecognitionType = {
 export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
   isOpen,
   onClose,
-  conversationId,
-  onConversationCreated,
   personality,
-  customPersonalityPrompt,
   settings,
   onUpdateSettings,
+  onSendSpokenTurn,
+  onInterruptStream,
 }) => {
   const [phase, setPhase] = useState<'idle' | 'listening' | 'thinking' | 'speaking'>('idle');
   const [isMuted, setIsMuted] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
-  const [turns, setTurns] = useState<VoiceTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
   const [manualFallbackMode, setManualFallbackMode] = useState(false);
 
-  const activeConvIdRef = useRef<string | null>(conversationId);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const mutedRef = useRef(isMuted);
   mutedRef.current = isMuted;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const manualFallbackRef = useRef(manualFallbackMode);
+  manualFallbackRef.current = manualFallbackMode;
 
   const recognitionRef = useRef<SpeechRecognitionType | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const analyserRafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-
-  useEffect(() => {
-    activeConvIdRef.current = conversationId;
-  }, [conversationId]);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -92,13 +82,18 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
       audioElRef.current.src = '';
       audioElRef.current = null;
     }
-    if ('speechSynthesis' in window) {
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
   };
 
   const stopEverything = () => {
-    abortRef.current?.abort();
+    cancelledRef.current = true;
+    onInterruptStream?.();
     stopAudioPlayback();
     try {
       recognitionRef.current?.stop();
@@ -163,6 +158,7 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
   };
 
   const beginListening = async () => {
+    cancelledRef.current = false;
     setError(null);
     try {
       if (!micStreamRef.current) {
@@ -170,8 +166,8 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
       }
     } catch (err) {
       setError(
-        err instanceof Error && err.name === 'NotAllowedError'
-          ? 'Microphone permission was denied. Enable microphone access to use voice conversation.'
+        err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')
+          ? 'Microphone permission was denied. Enable microphone access to use live voice conversation.'
           : err instanceof Error
             ? err.message
             : 'Could not access microphone.'
@@ -181,20 +177,22 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
 
     const RecCtor = getSpeechRecognitionCtor();
     if (!RecCtor) {
-      // Fallback: push-to-talk / manual record with Gemini 3.5 Transcribe
       setManualFallbackMode(true);
+      manualFallbackRef.current = true;
       startFallbackRecording();
       return;
     }
 
     setManualFallbackMode(false);
+    manualFallbackRef.current = false;
     setPhase('listening');
+    phaseRef.current = 'listening';
     setLiveTranscript('');
 
     const recognition = new RecCtor();
     recognition.continuous = false;
     recognition.interimResults = true;
-    recognition.lang = settings.language === 'en' ? 'en-US' : settings.language;
+    recognition.lang = settingsRef.current.language === 'en' ? 'en-US' : settingsRef.current.language;
 
     let finalSpoken = '';
 
@@ -218,24 +216,24 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
         setError('Microphone permission denied.');
         stopEverything();
       } else if (ev.error === 'no-speech' && phaseRef.current === 'listening' && !mutedRef.current) {
-        // Restart quietly if still in listening mode
         try {
           recognition.stop();
         } catch {
-          // ignore
+          // Ignore
         }
       } else if (ev.error !== 'aborted') {
         setManualFallbackMode(true);
+        manualFallbackRef.current = true;
         startFallbackRecording();
       }
     };
 
     recognition.onend = () => {
+      if (cancelledRef.current) return;
       const spoken = finalSpoken.trim();
       if (spoken && phaseRef.current === 'listening' && !mutedRef.current) {
-        handleSpokenTurn(spoken);
+        void handleSpokenTurn(spoken);
       } else if (phaseRef.current === 'listening' && !mutedRef.current) {
-        // Continue listening
         try {
           recognition.start();
         } catch {
@@ -249,13 +247,16 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
       recognition.start();
     } catch {
       setManualFallbackMode(true);
+      manualFallbackRef.current = true;
       startFallbackRecording();
     }
   };
 
   const startFallbackRecording = () => {
     if (!micStreamRef.current) return;
+    cancelledRef.current = false;
     setPhase('listening');
+    phaseRef.current = 'listening';
     setLiveTranscript('Listening... click "Send Spoken Turn" when finished speaking.');
     recordedChunksRef.current = [];
     const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
@@ -264,9 +265,14 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
       if (e.data.size > 0) recordedChunksRef.current.push(e.data);
     };
     rec.onstop = async () => {
+      if (cancelledRef.current) return;
       const blob = new Blob(recordedChunksRef.current, { type: mimeType });
-      if (blob.size < 400) return;
+      if (blob.size < 400) {
+        setPhase('idle');
+        return;
+      }
       setPhase('thinking');
+      phaseRef.current = 'thinking';
       try {
         const form = new FormData();
         form.append('audio', new File([blob], 'voice-turn.webm', { type: mimeType }));
@@ -274,7 +280,7 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
           method: 'POST',
           body: form,
         });
-        if (res.transcript?.trim()) {
+        if (res.transcript?.trim() && !cancelledRef.current) {
           await handleSpokenTurn(res.transcript.trim());
         } else {
           setPhase('idle');
@@ -298,108 +304,73 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
     try {
       recognitionRef.current?.stop();
     } catch {
-      // ignore
+      // Ignore
     }
 
     setPhase('thinking');
+    phaseRef.current = 'thinking';
     setLiveTranscript(spokenText);
-    setTurns((prev) => [
-      ...prev,
-      {
-        id: `u_${Date.now()}`,
-        role: 'user',
-        text: spokenText,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-    let assistantReply = '';
 
     try {
-      if (!activeConvIdRef.current) {
-        const created = await apiJson<{ conversation: { id: string } }>('/api/conversations', {
-          method: 'POST',
-          body: JSON.stringify({
-            title: spokenText.slice(0, 48) || 'Voice Conversation',
-            personalityId: personality.id,
-            customPersonalityPrompt,
-          }),
-        });
-        activeConvIdRef.current = created.conversation.id;
-        onConversationCreated(created.conversation.id);
-      }
-
-      const userMessageId = crypto.randomUUID();
-      await streamSse(
-        '/api/chat/stream',
-        {
-          conversationId: activeConvIdRef.current,
-          message: spokenText,
-          userMessageId,
-          personalityId: personality.id,
-          customPersonalityPrompt,
-        },
-        {
-          signal: controller.signal,
-          onEvent: (ev) => {
-            if (ev.type === 'meta' && typeof ev.conversationId === 'string') {
-              activeConvIdRef.current = ev.conversationId;
-              onConversationCreated(ev.conversationId);
-            } else if (ev.type === 'chunk' && typeof ev.text === 'string') {
-              assistantReply += ev.text;
-            } else if (ev.type === 'error') {
-              throw new Error(String(ev.error || 'AI error'));
-            }
-          },
-        }
-      );
-
-      if (!assistantReply.trim() || controller.signal.aborted) {
+      const assistantReply = await onSendSpokenTurn(spokenText);
+      if (cancelledRef.current || !assistantReply || !assistantReply.trim()) {
         setPhase('idle');
         return;
       }
 
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          text: assistantReply,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-
-      if (settings.autoSpeakVoice) {
+      if (settingsRef.current.autoSpeakVoice) {
         await speakReply(assistantReply);
+      } else if (!mutedRef.current && !manualFallbackRef.current) {
+        await beginListening();
       } else {
         setPhase('idle');
       }
     } catch (err) {
-      if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : 'Voice response failed.');
+      if (!cancelledRef.current) {
+        setError(err instanceof Error ? err.message : 'Voice conversation turn failed.');
       }
       setPhase('idle');
     }
   };
 
   const speakReply = async (text: string) => {
+    if (cancelledRef.current) return;
     setPhase('speaking');
+    phaseRef.current = 'speaking';
+
+    const finishSpeaking = () => {
+      if (cancelledRef.current) {
+        setPhase('idle');
+        return;
+      }
+      if (phaseRef.current === 'speaking' && !mutedRef.current && !manualFallbackRef.current) {
+        void beginListening();
+      } else {
+        setPhase('idle');
+      }
+    };
+
     try {
-      const token = getSessionToken();
+      const token =
+        window.localStorage.getItem('amis_ai_session_token') ||
+        window.sessionStorage.getItem('amis_ai_session_token') ||
+        '';
+      const wsId =
+        window.localStorage.getItem('amis_ai_workspace_id') ||
+        window.sessionStorage.getItem('amis_ai_workspace_id') ||
+        '';
       const res = await fetch('/api/audio/tts', {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          'X-AMI-Workspace': getWorkspaceId(),
+          ...(wsId ? { 'X-AMI-Workspace': wsId } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           text,
-          voiceName: settings.voiceName,
+          voiceName: settingsRef.current.voiceName,
           personalityId: personality.id,
         }),
       });
@@ -407,138 +378,124 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
       if (!res.ok) throw new Error('TTS request failed');
 
       const wavBlob = await res.blob();
+      if (cancelledRef.current) return;
+
       const url = URL.createObjectURL(wavBlob);
+      audioUrlRef.current = url;
       const audio = new Audio(url);
-      audio.playbackRate = settings.voiceSpeed;
-      audio.volume = settings.voiceVolume;
+      audio.playbackRate = settingsRef.current.voiceSpeed;
+      audio.volume = mutedRef.current ? 0 : settingsRef.current.voiceVolume;
       audioElRef.current = audio;
 
       await new Promise<void>((resolve) => {
-        audio.onended = () => {
-          URL.revokeObjectURL(url);
-          resolve();
-        };
-        audio.onerror = () => {
-          URL.revokeObjectURL(url);
-          resolve();
-        };
+        audio.onended = () => resolve();
+        audio.onerror = () => resolve();
         audio.play().catch(() => resolve());
       });
 
-      if (phaseRef.current === 'speaking' && !mutedRef.current && !manualFallbackMode) {
-        beginListening();
-      } else {
-        setPhase('idle');
-      }
+      stopAudioPlayback();
+      finishSpeaking();
     } catch {
-      // Browser speechSynthesis fallback if Gemini TTS unavailable
+      if (cancelledRef.current) return;
       if ('speechSynthesis' in window) {
         const utter = new SpeechSynthesisUtterance(text.replace(/[*_`#]/g, ''));
-        utter.rate = settings.voiceSpeed;
-        utter.volume = settings.voiceVolume;
-        utter.onend = () => {
-          if (phaseRef.current === 'speaking' && !mutedRef.current && !manualFallbackMode) {
-            beginListening();
-          } else {
-            setPhase('idle');
-          }
-        };
+        utter.rate = settingsRef.current.voiceSpeed;
+        utter.volume = mutedRef.current ? 0 : settingsRef.current.voiceVolume;
+        utter.onend = () => finishSpeaking();
+        utter.onerror = () => finishSpeaking();
         window.speechSynthesis.speak(utter);
       } else {
-        setPhase('idle');
+        finishSpeaking();
       }
     }
   };
 
   const handleInterrupt = () => {
-    abortRef.current?.abort();
+    onInterruptStream?.();
     stopAudioPlayback();
-    beginListening();
+    void beginListening();
   };
 
   const toggleMute = () => {
     const next = !isMuted;
     setIsMuted(next);
+    mutedRef.current = next;
     if (audioElRef.current) {
-      audioElRef.current.volume = next ? 0 : settings.voiceVolume;
+      audioElRef.current.volume = next ? 0 : settingsRef.current.voiceVolume;
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-              Live Voice Conversation
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {personality.name} · Voice: {settings.voiceName}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              stopEverything();
-              onClose();
-            }}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Acoustic Visualizer + Live Transcript */}
-        <div className="p-6 flex flex-col items-center text-center border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
-          <div className="relative flex items-center justify-center my-3">
+    <div className="border-t border-blue-100 dark:border-blue-900/60 bg-gradient-to-r from-[#EFF6FF] via-white to-[#F5F3FF] dark:from-[#10182B] dark:via-[#12192D] dark:to-[#0F141F] px-4 py-3 shrink-0">
+      <div className="max-w-3xl mx-auto space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Status Orb + Phase Indicator */}
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <div
-              className="w-28 h-28 rounded-full flex items-center justify-center transition-transform duration-150 border border-blue-300/60 dark:border-blue-700/60 bg-gradient-to-br from-blue-600 to-sky-500 text-white shadow-lg"
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-transform duration-150 text-white shadow-sm shrink-0 ${
+                phase === 'speaking'
+                  ? 'bg-emerald-600'
+                  : phase === 'listening'
+                    ? 'bg-blue-600'
+                    : phase === 'thinking'
+                      ? 'bg-indigo-600 animate-pulse'
+                      : 'bg-slate-700'
+              }`}
               style={{
-                transform: `scale(${1 + micLevel * 0.28})`,
+                transform: phase === 'listening' ? `scale(${1 + micLevel * 0.25})` : 'scale(1)',
               }}
             >
               {phase === 'speaking' ? (
-                <Volume2 className="w-10 h-10" />
+                <Volume2 className="w-5 h-5" />
               ) : isMuted ? (
-                <MicOff className="w-10 h-10" />
+                <MicOff className="w-5 h-5" />
               ) : (
-                <Radio className="w-10 h-10" />
+                <Radio className="w-5 h-5" />
               )}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Live Voice · {personality.name}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                    phase === 'listening'
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-200'
+                      : phase === 'speaking'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200'
+                        : phase === 'thinking'
+                          ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200'
+                          : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {phase === 'idle' && 'Ready'}
+                  {phase === 'listening' && (isMuted ? 'Muted' : 'Listening')}
+                  {phase === 'thinking' && 'Thinking...'}
+                  {phase === 'speaking' && 'Speaking'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                {liveTranscript
+                  ? `"${liveTranscript}"`
+                  : 'Chat stays visible above — press Start Speaking to talk naturally.'}
+              </p>
             </div>
           </div>
 
-          <p className="text-sm font-medium text-slate-900 dark:text-white mt-2">
-            {phase === 'idle' && 'Ready when you are. Press Start Conversation to talk.'}
-            {phase === 'listening' && (isMuted ? 'Microphone muted' : 'Listening... speak naturally')}
-            {phase === 'thinking' && `${personality.name} is thinking...`}
-            {phase === 'speaking' && `${personality.name} is speaking...`}
-          </p>
-
-          {liveTranscript && (
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 max-w-lg line-clamp-3">
-              &ldquo;{liveTranscript}&rdquo;
-            </p>
-          )}
-
-          {error && (
-            <div className="mt-3 px-4 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-200">
-              {error}
-            </div>
-          )}
-
-          {/* Controls */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5">
+          {/* Live Voice Controls */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {phase === 'idle' ? (
               <button
                 type="button"
                 onClick={beginListening}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
               >
-                <Mic className="w-4 h-4" />
-                <span>Start Conversation</span>
+                <Mic className="w-3.5 h-3.5" />
+                <span>Start Speaking</span>
               </button>
             ) : (
               <>
@@ -546,126 +503,107 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
                   <button
                     type="button"
                     onClick={finishFallbackRecording}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors"
                   >
                     <span>Send Spoken Turn</span>
                   </button>
                 )}
-                {phase === 'speaking' && (
+                {(phase === 'speaking' || phase === 'thinking') && (
                   <button
                     type="button"
                     onClick={handleInterrupt}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium transition-colors"
                   >
-                    <Hand className="w-4 h-4" />
+                    <Hand className="w-3.5 h-3.5" />
                     <span>Interrupt</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={toggleMute}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
                 >
-                  {isMuted ? <VolumeX className="w-4 h-4 text-rose-500" /> : <Mic className="w-4 h-4" />}
+                  {isMuted ? <VolumeX className="w-3.5 h-3.5 text-rose-500" /> : <Mic className="w-3.5 h-3.5" />}
                   <span>{isMuted ? 'Unmute' : 'Mute'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={stopEverything}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-medium transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors"
                 >
-                  <PhoneOff className="w-4 h-4" />
+                  <PhoneOff className="w-3.5 h-3.5" />
                   <span>Stop</span>
                 </button>
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                stopEverything();
+                onClose();
+              }}
+              title="Exit Live Voice"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-medium transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Exit</span>
+            </button>
           </div>
         </div>
 
-        {/* Voice Controls Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 text-xs">
-          <div>
-            <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">AI Voice</label>
+        {/* Inline compact voice & speed strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-2">
+            <label htmlFor="live-voice-select" className="font-medium">
+              Voice:
+            </label>
             <select
+              id="live-voice-select"
               value={settings.voiceName}
               onChange={(e) =>
                 onUpdateSettings({ voiceName: e.target.value as UserSettings['voiceName'] })
               }
-              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-[11px]"
             >
-              <option value="Kore">Kore (Balanced & Warm)</option>
-              <option value="Puck">Puck (Bright & Expressive)</option>
-              <option value="Charon">Charon (Deep & Calm)</option>
-              <option value="Fenrir">Fenrir (Crisp & Bold)</option>
-              <option value="Zephyr">Zephyr (Gentle & Airy)</option>
+              <option value="Kore">Kore (Warm)</option>
+              <option value="Puck">Puck (Bright)</option>
+              <option value="Charon">Charon (Deep)</option>
+              <option value="Fenrir">Fenrir (Crisp)</option>
+              <option value="Zephyr">Zephyr (Gentle)</option>
             </select>
           </div>
-          <div>
-            <label className="flex justify-between font-medium text-slate-600 dark:text-slate-300 mb-1">
-              <span>Speed</span>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-1.5">
+              <span>Speed:</span>
+              <input
+                type="range"
+                min="0.7"
+                max="1.5"
+                step="0.05"
+                value={settings.voiceSpeed}
+                onChange={(e) => onUpdateSettings({ voiceSpeed: Number(e.target.value) })}
+                className="w-20 accent-blue-600"
+              />
               <span className="font-mono tabular-nums">{settings.voiceSpeed.toFixed(2)}x</span>
             </label>
-            <input
-              type="range"
-              min="0.7"
-              max="1.5"
-              step="0.05"
-              value={settings.voiceSpeed}
-              onChange={(e) => onUpdateSettings({ voiceSpeed: Number(e.target.value) })}
-              className="w-full accent-blue-600"
-            />
-          </div>
-          <div>
-            <label className="flex justify-between font-medium text-slate-600 dark:text-slate-300 mb-1">
-              <span>Volume</span>
-              <span className="font-mono tabular-nums">{Math.round(settings.voiceVolume * 100)}%</span>
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoSpeakVoice}
+                onChange={(e) => onUpdateSettings({ autoSpeakVoice: e.target.checked })}
+                className="w-3.5 h-3.5 accent-blue-600"
+              />
+              <span>Spoken replies</span>
             </label>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={settings.voiceVolume}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                onUpdateSettings({ voiceVolume: v });
-                if (audioElRef.current) audioElRef.current.volume = v;
-              }}
-              className="w-full accent-blue-600"
-            />
           </div>
         </div>
 
-        {/* Voice History */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-3 min-h-[160px]">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Voice Conversation History
-          </p>
-          {turns.length === 0 ? (
-            <p className="text-sm text-slate-500 dark:text-slate-400 py-4 text-center">
-              Your spoken conversation turns will appear here and sync automatically to your chat history.
-            </p>
-          ) : (
-            turns.map((t) => (
-              <div
-                key={t.id}
-                className={`p-3 rounded-xl text-sm ${
-                  t.role === 'user'
-                    ? 'bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 ml-8'
-                    : 'bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 mr-8'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                  <span className="font-semibold">
-                    {t.role === 'user' ? 'You' : personality.name}
-                  </span>
-                  <span className="font-mono tabular-nums">{t.timestamp}</span>
-                </div>
-                <p className="text-slate-800 dark:text-slate-100 leading-relaxed">{t.text}</p>
-              </div>
-            ))
-          )}
-        </div>
+        {error && (
+          <div className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-200">
+            {error}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,14 +1,21 @@
 import {
   AlertCircle,
   ArrowUp,
+  Briefcase,
   Check,
   Copy,
   FileText,
+  Flame,
+  GraduationCap,
+  Heart,
+  Laugh,
   Menu,
   Mic,
   Moon,
-  Paperclip,
+  Pause,
   Pencil,
+  Play,
+  Plus,
   Radio,
   RefreshCw,
   Share2,
@@ -17,7 +24,6 @@ import {
   Sun,
   Volume2,
   VolumeX,
-  Wrench,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -60,6 +66,109 @@ const DEFAULT_SETTINGS: UserSettings = {
   saveHistory: true,
   notificationsEnabled: true,
 };
+
+const FALLBACK_PERSONALITIES: Personality[] = [
+  {
+    id: 'friendly',
+    name: 'Friendly AI',
+    tagline: 'Warm, kind & supportive',
+    description: 'Warm, kind, supportive, welcoming and conversational.',
+    voice_style_hint: 'Warm, friendly, cheerful, and encouraging',
+    is_enabled: 1,
+    sort_order: 1,
+  },
+  {
+    id: 'funny',
+    name: 'Funny AI',
+    tagline: 'Playful wit & clever jokes',
+    description: 'Very humorous, playful, witty and entertaining with natural jokes.',
+    voice_style_hint: 'Upbeat, playful, comedic, and expressive',
+    is_enabled: 1,
+    sort_order: 2,
+  },
+  {
+    id: 'savage',
+    name: 'Toxic Savage AI',
+    tagline: 'Bold & cheeky comebacks',
+    description: 'Bold, sarcastic, cheeky and full of playful comebacks while staying helpful.',
+    voice_style_hint: 'Playfully dramatic, deadpan, witty, and teasing',
+    is_enabled: 1,
+    sort_order: 3,
+  },
+  {
+    id: 'professional',
+    name: 'Professional AI',
+    tagline: 'Polished & straight to the point',
+    description: 'Intelligent, polished, respectful and straight to the point.',
+    voice_style_hint: 'Articulate, poised, formal executive tone',
+    is_enabled: 1,
+    sort_order: 4,
+  },
+  {
+    id: 'study',
+    name: 'Study Mode',
+    tagline: 'Patient tutor & step-by-step help',
+    description: 'Patient teacher who explains difficult topics simply with examples.',
+    voice_style_hint: 'Warm, patient, clear, and encouraging teacher tone',
+    is_enabled: 1,
+    sort_order: 5,
+  },
+  {
+    id: 'serious',
+    name: 'Serious AI',
+    tagline: 'Direct, focused & zero fluff',
+    description: 'Cuts straight to the facts with disciplined precision and analytical rigor.',
+    voice_style_hint: 'Calm, measured, authoritative, and concise',
+    is_enabled: 1,
+    sort_order: 6,
+  },
+  {
+    id: 'creative',
+    name: 'Creative AI',
+    tagline: 'Imaginative & expressive',
+    description: 'Imaginative, expressive, and inventive—turns ideas into vivid stories and concepts.',
+    voice_style_hint: 'Inspiring, imaginative, warm, and expressive',
+    is_enabled: 1,
+    sort_order: 7,
+  },
+  {
+    id: 'sarcastic',
+    name: 'Sarcastic AI',
+    tagline: 'Dry wit & clever irony',
+    description: 'Delivers clever ironic remarks and dry sarcasm alongside smart answers.',
+    voice_style_hint: 'Dry, deadpan, ironic, and clever',
+    is_enabled: 1,
+    sort_order: 8,
+  },
+  {
+    id: 'custom',
+    name: 'Custom Personality',
+    tagline: 'Your rules, your style',
+    description: 'Define your own custom persona, tone, vocabulary, and instructions.',
+    voice_style_hint: 'Natural, expressive, and adaptive',
+    is_enabled: 1,
+    sort_order: 9,
+  },
+];
+
+const FEATURED_PERSONALITY_IDS = ['friendly', 'funny', 'savage', 'professional', 'study'] as const;
+
+function getPersonalityIcon(id: string) {
+  switch (id) {
+    case 'friendly':
+      return <Heart className="w-4 h-4" />;
+    case 'funny':
+      return <Laugh className="w-4 h-4" />;
+    case 'savage':
+      return <Flame className="w-4 h-4" />;
+    case 'professional':
+      return <Briefcase className="w-4 h-4" />;
+    case 'study':
+      return <GraduationCap className="w-4 h-4" />;
+    default:
+      return <Sparkles className="w-4 h-4" />;
+  }
+}
 
 const SUGGESTIONS_BY_PERSONALITY: Record<string, string[]> = {
   friendly: [
@@ -104,6 +213,12 @@ const SUGGESTIONS_BY_PERSONALITY: Record<string, string[]> = {
     'Give me an enthusiastic review of waiting on hold for customer support',
     'Translate corporate buzzwords like "synergize bandwidth" into plain English',
   ],
+  study: [
+    'Solve 3x + 7 = 22 step by step and explain each rule',
+    'Teach me cellular respiration with a clear diagram-style breakdown',
+    'Help me structure an argumentative English essay with strong thesis tips',
+    'Quiz me with 3 practice multiple-choice questions on Newton’s laws',
+  ],
   custom: [
     'Introduce yourself using the custom personality I configured',
     'Help me solve a tricky problem in your custom communication style',
@@ -111,9 +226,6 @@ const SUGGESTIONS_BY_PERSONALITY: Record<string, string[]> = {
     'Give me feedback on a creative idea in character',
   ],
 };
-
-const MAIN_WELCOME_GREETING =
-  "Hey there! 👋 Welcome to AMI'S AI! I'm ready to chat, answer your questions, help with homework, explore ideas and make your day more interesting. What's on your mind?";
 
 const WELCOME_GREETINGS: Record<string, string> = {
   savage: "Oh, look who's here! 😂 What are we getting into today?",
@@ -123,6 +235,7 @@ const WELCOME_GREETINGS: Record<string, string> = {
   serious: "Welcome. I'm ready to help. What would you like to discuss?",
   creative: "Hey, creative mind! ✨ What amazing idea are we exploring today?",
   sarcastic: "Oh, fantastic—another brilliant conversation awaits. What are we tackling today?",
+  study: "Hey scholar! 📚 Ready to break down any subject, homework question, or exam topic step by step. What are we studying today?",
 };
 
 function getPersonalityGreeting(personalityId: string, customPrompt: string): string {
@@ -132,7 +245,7 @@ function getPersonalityGreeting(personalityId: string, customPrompt: string): st
       const preview = cleaned.length > 70 ? `${cleaned.slice(0, 70)}...` : cleaned;
       return `Custom mode active ("${preview}") — I'm tuned into your style. What would you like to explore today?`;
     }
-    return 'Your Custom AI style is ready! Describe how you want me to talk above, or start chatting right away.';
+    return 'Your Custom AI style is ready! Describe how you want me to talk below, or start chatting right away.';
   }
   return WELCOME_GREETINGS[personalityId] || WELCOME_GREETINGS.friendly;
 }
@@ -151,15 +264,15 @@ function containsUrl(value: string): boolean {
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
+  const [inChatSession, setInChatSession] = useState(false);
 
   const [status, setStatus] = useState<PlatformStatus | null>(null);
   const [user, setUser] = useState<User | null>(null);
-  const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [hasAdmin, setHasAdmin] = useState(false);
   const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState(false);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
 
-  const [personalities, setPersonalities] = useState<Personality[]>([]);
+  const [personalities, setPersonalities] = useState<Personality[]>(FALLBACK_PERSONALITIES);
   const [tools, setTools] = useState<ToolItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -185,7 +298,10 @@ export default function App() {
   const [editingMsgText, setEditingMsgText] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [ttsStatus, setTtsStatus] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAudioUrlRef = useRef<string | null>(null);
+  const ttsUsingWebSpeechRef = useRef(false);
 
   // Modals
   const [settingsModal, setSettingsModal] = useState<{
@@ -213,7 +329,14 @@ export default function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const creatingConvPromiseRef = useRef<Promise<string> | null>(null);
   const initializedPersonalityRef = useRef(false);
-  const [heroImgSrc, setHeroImgSrc] = useState<string>(heroAiImg);
+  const activeConversationIdRef = useRef<string | null>(activeConversationId);
+  activeConversationIdRef.current = activeConversationId;
+  const activePersonalityIdRef = useRef<string>(activePersonalityId);
+  activePersonalityIdRef.current = activePersonalityId;
+  const customPersonalityPromptRef = useRef<string>(customPersonalityPrompt);
+  customPersonalityPromptRef.current = customPersonalityPrompt;
+  const sendingLockRef = useRef(false);
+  const searchRequestIdRef = useRef(0);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [lastFailedSend, setLastFailedSend] = useState<{
     conversationId: string | null;
@@ -266,31 +389,45 @@ export default function App() {
       ]);
       setStatus(statusRes);
       setUser(meRes.user);
-      setUsage(meRes.usage);
       setSettings(meRes.settings);
       setHasAdmin(meRes.hasAdmin);
       setAdminPasscodeConfigured(meRes.adminPasscodeConfigured);
-      setPersonalities(persRes.personalities);
-      setTools(toolsRes.tools);
+      if (Array.isArray(persRes.personalities) && persRes.personalities.length > 0) {
+        const merged = [...persRes.personalities];
+        for (const fallback of FALLBACK_PERSONALITIES) {
+          if (!merged.some((p) => p.id === fallback.id)) {
+            merged.push(fallback);
+          }
+        }
+        setPersonalities(merged);
+      }
+      setTools(Array.isArray(toolsRes.tools) ? toolsRes.tools : []);
       if (!initializedPersonalityRef.current) {
         initializedPersonalityRef.current = true;
-        setActivePersonalityId(meRes.settings.defaultPersonalityId || 'savage');
-        setCustomPersonalityPrompt(meRes.settings.customPersonalityPrompt || '');
+        const initPers = meRes.settings?.defaultPersonalityId || 'savage';
+        const initCustom = meRes.settings?.customPersonalityPrompt || '';
+        activePersonalityIdRef.current = initPers;
+        customPersonalityPromptRef.current = initCustom;
+        setActivePersonalityId(initPers);
+        setCustomPersonalityPrompt(initCustom);
       }
     } catch {
-      // Initial load error handled cleanly
+      // Initial load error handled cleanly with fallback personalities
     }
   }, []);
 
   const loadConversations = useCallback(async () => {
+    const reqId = ++searchRequestIdRef.current;
     try {
       const params = new URLSearchParams();
       if (searchQuery.trim()) params.set('q', searchQuery.trim());
       if (folderFilter !== 'All') params.set('folder', folderFilter);
-      const res = await apiJson<{ conversations: Conversation[] }>(
+      const res = await apiJson<{ conversations?: Conversation[] }>(
         `/api/conversations?${params.toString()}`
       );
-      setConversations(res.conversations);
+      if (reqId === searchRequestIdRef.current && Array.isArray(res.conversations)) {
+        setConversations(res.conversations);
+      }
     } catch {
       // Ignore transient error
     }
@@ -336,35 +473,89 @@ export default function App() {
   const handleUpdateSettings = async (partial: Partial<UserSettings>) => {
     const merged = { ...settings, ...partial };
     setSettings(merged);
+    if (
+      typeof partial.defaultPersonalityId === 'string' &&
+      messages.length === 0
+    ) {
+      activePersonalityIdRef.current = partial.defaultPersonalityId;
+      setActivePersonalityId(partial.defaultPersonalityId);
+      setShowCustomEditor(partial.defaultPersonalityId === 'custom');
+      if (activeConversationIdRef.current) {
+        apiJson(`/api/conversations/${activeConversationIdRef.current}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            personalityId: partial.defaultPersonalityId,
+            customPersonalityPrompt: customPersonalityPromptRef.current,
+          }),
+        }).catch(() => {});
+      }
+    }
+    if (typeof partial.customPersonalityPrompt === 'string') {
+      customPersonalityPromptRef.current = partial.customPersonalityPrompt;
+      setCustomPersonalityPrompt(partial.customPersonalityPrompt);
+    }
     try {
       const res = await apiJson<{ settings: UserSettings }>('/api/settings', {
         method: 'PUT',
         body: JSON.stringify(partial),
       });
-      setSettings(res.settings);
+      if (res?.settings) {
+        setSettings(res.settings);
+      }
     } catch {
       // Keep optimistic state if offline
     }
   };
 
+  const stopSpeechPlayback = useCallback(() => {
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.src = '';
+      ttsAudioRef.current = null;
+    }
+    if (ttsAudioUrlRef.current) {
+      URL.revokeObjectURL(ttsAudioUrlRef.current);
+      ttsAudioUrlRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    ttsUsingWebSpeechRef.current = false;
+    setSpeakingMsgId(null);
+    setTtsStatus('idle');
+  }, []);
+
   const handleSelectConversation = async (id: string) => {
+    stopSpeechPlayback();
     setActiveView('chat');
+    setInChatSession(true);
     setChatError(null);
     setEditingMsgId(null);
     try {
-      const data = await apiJson<{ conversation: Conversation; messages: Message[] }>(
+      const data = await apiJson<{ conversation?: Conversation; messages?: Message[] }>(
         `/api/conversations/${id}`
       );
+      if (!data?.conversation?.id) {
+        throw new Error('Could not open conversation. The server returned an incomplete conversation record.');
+      }
+      const nextPers = data.conversation.personality_id || settings.defaultPersonalityId || 'savage';
+      const nextCustom = data.conversation.custom_personality_prompt || settings.customPersonalityPrompt || '';
+      activeConversationIdRef.current = data.conversation.id;
+      activePersonalityIdRef.current = nextPers;
+      customPersonalityPromptRef.current = nextCustom;
       setActiveConversationId(data.conversation.id);
-      setMessages(data.messages);
-      setActivePersonalityId(data.conversation.personality_id || settings.defaultPersonalityId);
-      setCustomPersonalityPrompt(
-        data.conversation.custom_personality_prompt || settings.customPersonalityPrompt || ''
-      );
+      setMessages(Array.isArray(data.messages) ? data.messages : []);
+      setActivePersonalityId(nextPers);
+      setCustomPersonalityPrompt(nextCustom);
+      setShowCustomEditor(nextPers === 'custom');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not open conversation.';
       if (msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('could not be found')) {
-        setActiveConversationId((prev) => (prev === id ? null : prev));
+        setActiveConversationId((prev) => {
+          const next = prev === id ? null : prev;
+          activeConversationIdRef.current = next;
+          return next;
+        });
         setConversations((prev) => prev.filter((c) => c.id !== id));
       }
       setChatError(msg);
@@ -378,23 +569,28 @@ export default function App() {
         return creatingConvPromiseRef.current;
       }
       const chosenPersonality =
-        personalityOverride || activePersonalityId || settings.defaultPersonalityId || 'savage';
+        personalityOverride || activePersonalityIdRef.current || settings.defaultPersonalityId || 'savage';
       const cleanTitle =
         (titleHint || 'New Conversation').trim().replace(/\s+/g, ' ').slice(0, 52) || 'New Conversation';
 
       const promise = (async () => {
-        const res = await apiJson<{ conversation: Conversation }>('/api/conversations', {
+        const res = await apiJson<{ conversation?: Conversation }>('/api/conversations', {
           method: 'POST',
           body: JSON.stringify({
             title: cleanTitle,
             personalityId: chosenPersonality,
-            customPersonalityPrompt,
+            customPersonalityPrompt: customPersonalityPromptRef.current,
             folder: folderFilter !== 'All' ? folderFilter : 'General',
           }),
         });
-        setActiveConversationId(res.conversation.id);
-        setConversations((prev) => [res.conversation, ...prev.filter((c) => c.id !== res.conversation.id)]);
-        return res.conversation.id;
+        const conv = res?.conversation;
+        if (!conv || typeof conv.id !== 'string' || !conv.id.trim()) {
+          throw new Error('Could not create a new conversation ID. Please check your connection and try again.');
+        }
+        activeConversationIdRef.current = conv.id;
+        setActiveConversationId(conv.id);
+        setConversations((prev) => [conv, ...prev.filter((c) => c.id !== conv.id)]);
+        return conv.id;
       })();
 
       creatingConvPromiseRef.current = promise;
@@ -406,40 +602,91 @@ export default function App() {
         }
       }
     },
-    [activePersonalityId, customPersonalityPrompt, folderFilter, settings.defaultPersonalityId]
+    [folderFilter, settings.defaultPersonalityId]
   );
+
+  const handleGoHome = () => {
+    abortControllerRef.current?.abort();
+    stopSpeechPlayback();
+    sendingLockRef.current = false;
+    setIsStreaming(false);
+    setStreamingText('');
+    setVoiceModalOpen(false);
+    setShowRecorder(false);
+    activeConversationIdRef.current = null;
+    setActiveConversationId(null);
+    setMessages([]);
+    setAttachments([]);
+    setChatError(null);
+    setLastFailedSend(null);
+    setInChatSession(false);
+    setActiveView('chat');
+  };
+
+  const handleStartChatting = () => {
+    setActiveView('chat');
+    setInChatSession(true);
+    window.requestAnimationFrame(() => {
+      composerTextareaRef.current?.focus();
+    });
+  };
 
   const handleNewChat = async () => {
     abortControllerRef.current?.abort();
+    stopSpeechPlayback();
+    sendingLockRef.current = false;
     setIsStreaming(false);
     setStreamingText('');
+    activeConversationIdRef.current = null;
     setActiveConversationId(null);
     setMessages([]);
     setAttachments([]);
     setChatError(null);
     setLastFailedSend(null);
     setActiveView('chat');
+    setInChatSession(true);
+    window.requestAnimationFrame(() => {
+      composerTextareaRef.current?.focus();
+    });
     try {
-      await createFreshConversation('New Conversation', activePersonalityId);
+      await createFreshConversation('New Conversation', activePersonalityIdRef.current);
     } catch {
+      activeConversationIdRef.current = null;
       setActiveConversationId(null);
     }
   };
 
   const handlePersonalitySelect = async (id: string) => {
     initializedPersonalityRef.current = true;
+    activePersonalityIdRef.current = id;
     setActivePersonalityId(id);
-    if (id === 'custom') {
-      setShowCustomEditor(true);
-    } else {
-      setShowCustomEditor(false);
+    setShowCustomEditor(id === 'custom');
+
+    let targetConvId = activeConversationIdRef.current;
+    if (!targetConvId && creatingConvPromiseRef.current) {
+      try {
+        targetConvId = await creatingConvPromiseRef.current;
+      } catch {
+        targetConvId = null;
+      }
     }
-    if (activeConversationId) {
-      await apiJson(`/api/conversations/${activeConversationId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ personalityId: id, customPersonalityPrompt }),
-      }).catch(() => {});
-      loadConversations();
+
+    if (targetConvId) {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === targetConvId ? { ...c, personality_id: id } : c))
+      );
+      try {
+        await apiJson(`/api/conversations/${targetConvId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            personalityId: id,
+            customPersonalityPrompt: customPersonalityPromptRef.current,
+          }),
+        });
+        loadConversations();
+      } catch {
+        // Active ref is already updated so the next chat request still sends this personality
+      }
     }
   };
 
@@ -479,7 +726,7 @@ export default function App() {
     audioDurationSec?: number | null;
     editMessageId?: string | null;
     regenerateFromMessageId?: string | null;
-  }) => {
+  }): Promise<string> => {
     setIsStreaming(true);
     setStreamingText('');
     setChatError(null);
@@ -490,6 +737,8 @@ export default function App() {
     let resolvedConvId = payload.conversationId;
     let accumulatedReply = '';
     const clientMsgId = payload.userMessageId || crypto.randomUUID();
+    const sentPersonalityId = activePersonalityIdRef.current;
+    const sentCustomPrompt = customPersonalityPromptRef.current;
 
     try {
       await streamSse(
@@ -497,14 +746,15 @@ export default function App() {
         {
           ...payload,
           userMessageId: clientMsgId,
-          personalityId: activePersonalityId,
-          customPersonalityPrompt,
+          personalityId: sentPersonalityId,
+          customPersonalityPrompt: sentCustomPrompt,
         },
         {
           signal: controller.signal,
           onEvent: (ev) => {
             if (ev.type === 'meta' && typeof ev.conversationId === 'string') {
               resolvedConvId = ev.conversationId;
+              activeConversationIdRef.current = ev.conversationId;
               setActiveConversationId(ev.conversationId);
             } else if (ev.type === 'chunk' && typeof ev.text === 'string') {
               accumulatedReply += ev.text;
@@ -512,9 +762,7 @@ export default function App() {
                 setStreamingText((prev) => prev + ev.text);
               }
             } else if (ev.type === 'done') {
-              if (ev.usage && typeof ev.usage === 'object') {
-                setUsage(ev.usage as UsageInfo);
-              }
+              // Completion metadata handled cleanly after stream
             } else if (ev.type === 'error') {
               const errStr = String(ev.error || 'AI generation failed.');
               setChatError(errStr);
@@ -535,13 +783,19 @@ export default function App() {
 
       if (resolvedConvId) {
         try {
-          const refreshed = await apiJson<{ conversation: Conversation; messages: Message[] }>(
+          const refreshed = await apiJson<{ conversation?: Conversation; messages?: Message[] }>(
             `/api/conversations/${resolvedConvId}`
           );
-          if (refreshed.messages.length > 0) {
+          if (Array.isArray(refreshed?.messages) && refreshed.messages.length > 0) {
             setMessages(refreshed.messages);
           }
-          setActivePersonalityId(refreshed.conversation.personality_id || activePersonalityId);
+          if (
+            refreshed?.conversation?.personality_id &&
+            activePersonalityIdRef.current === sentPersonalityId
+          ) {
+            activePersonalityIdRef.current = refreshed.conversation.personality_id;
+            setActivePersonalityId(refreshed.conversation.personality_id);
+          }
         } catch {
           if (accumulatedReply.trim()) {
             setMessages((prev) => [
@@ -553,7 +807,7 @@ export default function App() {
                 content: accumulatedReply,
                 attachments: [],
                 linkPreviews: [],
-                personality_id: activePersonalityId,
+                personality_id: sentPersonalityId,
                 created_at: new Date().toISOString(),
               },
             ]);
@@ -561,6 +815,7 @@ export default function App() {
         }
         loadConversations();
       }
+      return accumulatedReply;
     } catch (err) {
       if (!controller.signal.aborted) {
         setChatError(err instanceof Error ? err.message : 'Failed to communicate with AMI\'S AI.');
@@ -575,6 +830,7 @@ export default function App() {
           });
         }
       }
+      return '';
     } finally {
       setIsStreaming(false);
       setStreamingText('');
@@ -583,66 +839,74 @@ export default function App() {
 
   const handleSendMessage = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
-    if ((!text && attachments.length === 0) || isStreaming) return;
+    if ((!text && attachments.length === 0) || isStreaming || sendingLockRef.current) return;
+    setActiveView('chat');
+    setInChatSession(true);
 
     if (text && containsUrl(text)) {
       setChatError("Pasting or sending URLs is not allowed in AMI'S AI. Please remove any links and type your question directly.");
       return;
     }
 
-    const currentAttachments = [...attachments];
-    const userMessageId = crypto.randomUUID();
+    sendingLockRef.current = true;
+    try {
+      const currentAttachments = [...attachments];
+      const userMessageId = crypto.randomUUID();
+      const currentPersonalityId = activePersonalityIdRef.current;
 
-    if (!overrideText) setInput('');
-    setAttachments([]);
-    setChatError(null);
-    setLastFailedSend(null);
+      if (!overrideText) setInput('');
+      setAttachments([]);
+      setChatError(null);
+      setLastFailedSend(null);
 
-    const optimisticUserMsg: Message = {
-      id: userMessageId,
-      conversation_id: activeConversationId || 'pending',
-      role: 'user',
-      content: text,
-      attachments: currentAttachments,
-      linkPreviews: [],
-      personality_id: activePersonalityId,
-      created_at: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, optimisticUserMsg]);
+      const optimisticUserMsg: Message = {
+        id: userMessageId,
+        conversation_id: activeConversationIdRef.current || 'pending',
+        role: 'user',
+        content: text,
+        attachments: currentAttachments,
+        linkPreviews: [],
+        personality_id: currentPersonalityId,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, optimisticUserMsg]);
 
-    let convId = activeConversationId;
-    if (!convId && creatingConvPromiseRef.current) {
-      try {
-        convId = await creatingConvPromiseRef.current;
-      } catch {
-        convId = null;
+      let convId = activeConversationIdRef.current;
+      if (!convId && creatingConvPromiseRef.current) {
+        try {
+          convId = await creatingConvPromiseRef.current;
+        } catch {
+          convId = null;
+        }
       }
-    }
-    if (!convId) {
-      try {
-        convId = await createFreshConversation(text || 'New Conversation', activePersonalityId);
-      } catch (err) {
-        setChatError(err instanceof Error ? err.message : 'Could not create conversation.');
-        setLastFailedSend({
-          conversationId: null,
-          userMessageId,
-          message: text,
-          attachments: currentAttachments,
-        });
-        return;
+      if (!convId) {
+        try {
+          convId = await createFreshConversation(text || 'New Conversation', currentPersonalityId);
+        } catch (err) {
+          setChatError(err instanceof Error ? err.message : 'Could not create conversation.');
+          setLastFailedSend({
+            conversationId: null,
+            userMessageId,
+            message: text,
+            attachments: currentAttachments,
+          });
+          return;
+        }
       }
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
+      );
+
+      await executeChatStream({
+        conversationId: convId,
+        userMessageId,
+        message: text,
+        attachments: currentAttachments,
+      });
+    } finally {
+      sendingLockRef.current = false;
     }
-
-    setMessages((prev) =>
-      prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
-    );
-
-    await executeChatStream({
-      conversationId: convId,
-      userMessageId,
-      message: text,
-      attachments: currentAttachments,
-    });
   };
 
   const handleSendAudioMessage = async ({
@@ -654,59 +918,122 @@ export default function App() {
     transcript: string;
     durationSec: number;
   }) => {
-    setShowRecorder(false);
-    const userMessageId = crypto.randomUUID();
-    const optimisticMsg: Message = {
-      id: userMessageId,
-      conversation_id: activeConversationId || 'pending',
-      role: 'user',
-      content: transcript,
-      attachments: [upload],
-      audio_upload_id: upload.id,
-      audio_duration_sec: durationSec,
-      linkPreviews: [],
-      personality_id: activePersonalityId,
-      created_at: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, optimisticMsg]);
+    if (isStreaming || sendingLockRef.current) return;
+    sendingLockRef.current = true;
+    try {
+      setShowRecorder(false);
+      const userMessageId = crypto.randomUUID();
+      const currentPersonalityId = activePersonalityIdRef.current;
+      const optimisticMsg: Message = {
+        id: userMessageId,
+        conversation_id: activeConversationIdRef.current || 'pending',
+        role: 'user',
+        content: transcript,
+        attachments: [upload],
+        audio_upload_id: upload.id,
+        audio_duration_sec: durationSec,
+        linkPreviews: [],
+        personality_id: currentPersonalityId,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, optimisticMsg]);
 
-    let convId = activeConversationId;
-    if (!convId && creatingConvPromiseRef.current) {
-      try {
-        convId = await creatingConvPromiseRef.current;
-      } catch {
-        convId = null;
+      let convId = activeConversationIdRef.current;
+      if (!convId && creatingConvPromiseRef.current) {
+        try {
+          convId = await creatingConvPromiseRef.current;
+        } catch {
+          convId = null;
+        }
       }
-    }
-    if (!convId) {
-      try {
-        convId = await createFreshConversation(transcript || 'Voice Message', activePersonalityId);
-      } catch (err) {
-        setChatError(err instanceof Error ? err.message : 'Could not create conversation.');
-        setLastFailedSend({
-          conversationId: null,
-          userMessageId,
-          message: transcript,
-          attachments: [upload],
-          audioUploadId: upload.id,
-          audioDurationSec: durationSec,
-        });
-        return;
+      if (!convId) {
+        try {
+          convId = await createFreshConversation(transcript || 'Voice Message', currentPersonalityId);
+        } catch (err) {
+          setChatError(err instanceof Error ? err.message : 'Could not create conversation.');
+          setLastFailedSend({
+            conversationId: null,
+            userMessageId,
+            message: transcript,
+            attachments: [upload],
+            audioUploadId: upload.id,
+            audioDurationSec: durationSec,
+          });
+          return;
+        }
       }
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
+      );
+
+      await executeChatStream({
+        conversationId: convId,
+        userMessageId,
+        message: transcript,
+        attachments: [upload],
+        audioUploadId: upload.id,
+        audioDurationSec: durationSec,
+      });
+    } finally {
+      sendingLockRef.current = false;
+    }
+  };
+
+  const handleSendVoiceTurn = async (spokenText: string): Promise<string | null> => {
+    const text = spokenText.trim();
+    if (!text || isStreaming || sendingLockRef.current) return null;
+    if (containsUrl(text)) {
+      setChatError("Pasting or sending URLs is not allowed in AMI'S AI.");
+      return null;
     }
 
-    setMessages((prev) =>
-      prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
-    );
+    sendingLockRef.current = true;
+    setActiveView('chat');
+    setInChatSession(true);
+    try {
+      const userMessageId = crypto.randomUUID();
+      const currentPersonalityId = activePersonalityIdRef.current;
+      const optimisticMsg: Message = {
+        id: userMessageId,
+        conversation_id: activeConversationIdRef.current || 'pending',
+        role: 'user',
+        content: text,
+        attachments: [],
+        linkPreviews: [],
+        personality_id: currentPersonalityId,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, optimisticMsg]);
 
-    await executeChatStream({
-      conversationId: convId,
-      userMessageId,
-      message: transcript,
-      attachments: [upload],
-      audioUploadId: upload.id,
-      audioDurationSec: durationSec,
-    });
+      let convId = activeConversationIdRef.current;
+      if (!convId && creatingConvPromiseRef.current) {
+        try {
+          convId = await creatingConvPromiseRef.current;
+        } catch {
+          convId = null;
+        }
+      }
+      if (!convId) {
+        convId = await createFreshConversation(text, currentPersonalityId);
+      }
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === userMessageId ? { ...m, conversation_id: convId! } : m))
+      );
+
+      const reply = await executeChatStream({
+        conversationId: convId,
+        userMessageId,
+        message: text,
+      });
+      return reply || null;
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Voice message failed.');
+      return null;
+    } finally {
+      sendingLockRef.current = false;
+    }
   };
 
   const handleEditMessageSubmit = async (msgId: string) => {
@@ -746,14 +1073,12 @@ export default function App() {
 
   const handleSpeakMessage = async (msg: Message) => {
     if (speakingMsgId === msg.id) {
-      ttsAudioRef.current?.pause();
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-      setSpeakingMsgId(null);
+      stopSpeechPlayback();
       return;
     }
-    ttsAudioRef.current?.pause();
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    stopSpeechPlayback();
     setSpeakingMsgId(msg.id);
+    setTtsStatus('loading');
 
     try {
       const token = getSessionToken();
@@ -769,32 +1094,62 @@ export default function App() {
         body: JSON.stringify({
           text: msg.content,
           voiceName: settings.voiceName,
-          personalityId: msg.personality_id || activePersonalityId,
+          personalityId: msg.personality_id || activePersonalityIdRef.current,
         }),
       });
       if (!res.ok) throw new Error('TTS unavailable');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
+      ttsAudioUrlRef.current = url;
       const audio = new Audio(url);
       audio.playbackRate = settings.voiceSpeed;
       audio.volume = settings.voiceVolume;
       ttsAudioRef.current = audio;
       audio.onended = () => {
-        URL.revokeObjectURL(url);
-        setSpeakingMsgId(null);
+        stopSpeechPlayback();
+      };
+      audio.onerror = () => {
+        stopSpeechPlayback();
       };
       await audio.play();
+      setTtsStatus('playing');
     } catch {
       if ('speechSynthesis' in window) {
+        ttsUsingWebSpeechRef.current = true;
         const utter = new SpeechSynthesisUtterance(msg.content.replace(/[*_`#]/g, ''));
         utter.rate = settings.voiceSpeed;
         utter.volume = settings.voiceVolume;
-        utter.onend = () => setSpeakingMsgId(null);
+        utter.onend = () => stopSpeechPlayback();
+        utter.onerror = () => stopSpeechPlayback();
         window.speechSynthesis.speak(utter);
+        setTtsStatus('playing');
       } else {
-        setSpeakingMsgId(null);
+        stopSpeechPlayback();
         showToast('Audio playback is unavailable right now.');
       }
+    }
+  };
+
+  const handleTogglePauseResumeSpeech = () => {
+    if (!speakingMsgId) return;
+    if (ttsUsingWebSpeechRef.current && 'speechSynthesis' in window) {
+      if (ttsStatus === 'playing') {
+        window.speechSynthesis.pause();
+        setTtsStatus('paused');
+      } else if (ttsStatus === 'paused') {
+        window.speechSynthesis.resume();
+        setTtsStatus('playing');
+      }
+      return;
+    }
+    const audio = ttsAudioRef.current;
+    if (!audio) return;
+    if (ttsStatus === 'playing') {
+      audio.pause();
+      setTtsStatus('paused');
+    } else if (ttsStatus === 'paused') {
+      audio.play().catch(() => {});
+      setTtsStatus('playing');
     }
   };
 
@@ -878,6 +1233,7 @@ export default function App() {
           created_at: new Date().toISOString(),
         },
       ]);
+      setInChatSession(true);
       setActiveView('chat');
       await executeChatStream({
         conversationId: convId,
@@ -941,9 +1297,14 @@ export default function App() {
 
   const currentSuggestions =
     SUGGESTIONS_BY_PERSONALITY[activePersonalityId] || SUGGESTIONS_BY_PERSONALITY.savage;
+  const featuredPersonalities = FEATURED_PERSONALITY_IDS.map((id) =>
+    personalities.find((p) => p.id === id)
+  ).filter((p): p is Personality => Boolean(p));
+  const isHomepage =
+    activeView === 'chat' && !inChatSession && messages.length === 0 && !isStreaming && !voiceModalOpen;
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
+    <div className="h-screen w-full flex overflow-hidden bg-[#F7F9FF] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
       {/* Collapsible Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -957,13 +1318,13 @@ export default function App() {
         folderFilter={folderFilter}
         onFolderFilterChange={setFolderFilter}
         onNewChat={handleNewChat}
+        onGoHome={handleGoHome}
         onSelectConversation={handleSelectConversation}
         onRenameConversation={handleRenameConversation}
         onTogglePin={handleTogglePin}
         onChangeFolder={handleChangeFolder}
         onShareConversation={handleShareConversation}
         onDeleteConversation={handleDeleteConversation}
-        onOpenVoiceMode={() => setVoiceModalOpen(true)}
         onOpenSettings={(tab = 'appearance') => setSettingsModal({ open: true, tab })}
         user={user}
       />
@@ -971,7 +1332,7 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
         {/* Top Bar (3-zone clean contract) */}
-        <header className="h-14 border-b border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-[#0F141F]/90 backdrop-blur-xs px-4 flex items-center justify-between gap-8 shrink-0">
+        <header className="h-14 border-b border-blue-100/80 dark:border-slate-800 bg-white/90 dark:bg-[#0F141F]/90 backdrop-blur-xs px-4 flex items-center justify-between gap-8 shrink-0">
           {/* Zone 1: Menu toggle + Title */}
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -982,11 +1343,17 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            {!sidebarOpen && <AmiLogo size="sm" />}
+            {!sidebarOpen && (
+              <button type="button" onClick={handleGoHome} className="text-left shrink-0">
+                <AmiLogo size="sm" />
+              </button>
+            )}
             {sidebarOpen && (
               <span className="font-display font-semibold text-sm text-slate-800 dark:text-slate-100 truncate">
                 {activeView === 'chat'
-                  ? conversations.find((c) => c.id === activeConversationId)?.title || "AMI'S AI Chat"
+                  ? !inChatSession && messages.length === 0 && !isStreaming && !voiceModalOpen
+                    ? "AMI'S AI"
+                    : conversations.find((c) => c.id === activeConversationId)?.title || "AMI'S AI Chat"
                   : activeView === 'tools'
                     ? 'AI Tools Studio'
                     : activeView === 'billing'
@@ -1000,9 +1367,22 @@ export default function App() {
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
             <button
               type="button"
-              onClick={() => setActiveView('chat')}
+              onClick={handleGoHome}
               className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 ${
-                activeView === 'chat' ? 'text-slate-900 dark:text-white underline underline-offset-4' : ''
+                activeView === 'chat' && !inChatSession && messages.length === 0 && !isStreaming && !voiceModalOpen
+                  ? 'text-slate-900 dark:text-white underline underline-offset-4'
+                  : ''
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={handleStartChatting}
+              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 ${
+                activeView === 'chat' && (inChatSession || messages.length > 0 || isStreaming || voiceModalOpen)
+                  ? 'text-slate-900 dark:text-white underline underline-offset-4'
+                  : ''
               }`}
             >
               Chat
@@ -1036,7 +1416,7 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Primary action + theme */}
+          {/* Zone 3: Theme + 1 contextual action */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -1048,7 +1428,7 @@ export default function App() {
             >
               {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            {activeView === 'chat' && activeConversationId ? (
+            {activeView === 'chat' && activeConversationId && messages.length > 0 ? (
               <button
                 type="button"
                 onClick={() => handleShareConversation(activeConversationId)}
@@ -1057,28 +1437,17 @@ export default function App() {
                 <Share2 className="w-3.5 h-3.5" />
                 <span>Share</span>
               </button>
-            ) : (
+            ) : activeView !== 'chat' ? (
               <button
                 type="button"
-                onClick={() => setVoiceModalOpen(true)}
+                onClick={handleStartChatting}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0"
               >
-                <Radio className="w-3.5 h-3.5" />
-                <span>Voice Live</span>
+                <span>Open Chat</span>
               </button>
-            )}
+            ) : null}
           </div>
         </header>
-
-        {/* Honest Server API Status Notice (only if key missing) */}
-        {status && !status.aiConfigured && (
-          <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>
-              Gemini AI backend key is not configured yet. Add GEMINI_API_KEY in Settings &gt; Secrets to enable live AI responses.
-            </span>
-          </div>
-        )}
 
         {/* Active Workspace View */}
         {activeView === 'tools' && (
@@ -1114,272 +1483,73 @@ export default function App() {
 
         {activeView === 'chat' && (
           <div className="flex-1 flex flex-col min-h-0">
-            {/* Scrollable Messages or Welcome Canvas */}
-            <div className="flex-1 overflow-y-auto">
-              {messages.length === 0 && !isStreaming ? (
-                <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-7">
-                  {/* Futuristic Hero Showcase */}
+            {isHomepage ? (
+              /* Simplified, Bright, Airy Homepage */
+              <div className="flex-1 overflow-y-auto">
+                <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-7">
+                  {/* Soft Light-Blue & Lavender Hero */}
                   <motion.section
-                    initial={{ opacity: 0, y: 10 }}
+                    initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.35, ease: 'easeOut' }}
-                    className="relative rounded-3xl overflow-hidden border border-indigo-500/25 bg-gradient-to-br from-[#0A0B1E] via-[#151136] to-[#0D1A3A] text-white shadow-xl"
+                    transition={{ duration: 0.25, ease: 'easeOut' }}
+                    className="rounded-3xl overflow-hidden border border-blue-100 dark:border-indigo-500/20 bg-gradient-to-br from-white via-[#EFF6FF] to-[#F3EEFF] dark:from-[#121829] dark:via-[#161B33] dark:to-[#1B1636] shadow-[0_10px_35px_rgb(59,130,246,0.06)]"
                   >
-                    <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-                      <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 space-y-4 relative z-10">
-                        <div className="flex items-center gap-3">
-                          <AmiLogo size="md" showWordmark={false} />
-                          <span className="font-display text-xs font-semibold tracking-widest uppercase text-indigo-300">
-                            AMI&apos;S AI Platform
-                          </span>
-                        </div>
-                        <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white text-balance">
-                          MEET AMI&apos;S AI
-                        </h1>
-                        <p className="font-display text-base sm:text-lg font-medium text-indigo-200">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-4 p-6 sm:p-8">
+                      <div className="lg:col-span-7 space-y-4">
+                        <AmiLogo size="md" />
+                        <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
                           Your AI. Your Conversations. Your World.
+                        </h1>
+                        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-md">
+                          Friendly help, smart study guidance, and lively conversations tailored to your style.
                         </p>
-                        <p className="text-sm sm:text-[15px] text-slate-300 leading-relaxed max-w-xl">
-                          Explore intelligent conversations, discover different AI personalities, get homework assistance and bring your ideas to life with AMI&apos;S AI.
-                        </p>
-                        <div className="pt-1 flex flex-wrap items-center gap-3">
+                        <div className="pt-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              composerTextareaRef.current?.focus();
-                              composerTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            }}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white text-xs sm:text-sm font-semibold tracking-wide transition-all shadow-md"
+                            onClick={handleStartChatting}
+                            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-violet-500 hover:from-blue-700 hover:to-violet-600 text-white text-sm font-semibold tracking-wide transition-all shadow-sm"
                           >
                             <span>START CHATTING</span>
                             <ArrowUp className="w-4 h-4 rotate-90" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setVoiceModalOpen(true)}
-                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-400/30 bg-white/5 hover:bg-white/10 text-indigo-100 text-xs sm:text-sm font-medium transition-colors"
-                          >
-                            <Radio className="w-4 h-4 text-blue-400" />
-                            <span>Voice Mode</span>
-                          </button>
                         </div>
                       </div>
 
-                      <div className="lg:col-span-5 relative h-56 sm:h-64 lg:h-full min-h-[240px] overflow-hidden">
-                        {!heroImgFailed ? (
-                          <motion.img
-                            src={heroImgSrc}
-                            alt="Glowing neural intelligence network representing AMI'S AI digital conversations and creativity"
-                            loading="eager"
-                            decoding="async"
-                            initial={{ scale: 1.04 }}
-                            animate={{ scale: 1 }}
-                            transition={{ duration: 0.9, ease: 'easeOut' }}
-                            onError={() => {
-                              const fallbackUrl =
-                                'https://live.staticflickr.com/65535/54273070378_b1fb205c1a_b.jpg';
-                              if (heroImgSrc !== fallbackUrl) {
-                                setHeroImgSrc(fallbackUrl);
-                              } else {
-                                setHeroImgFailed(true);
-                              }
-                            }}
-                            className="w-full h-full object-cover object-center"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-violet-900/60 via-indigo-900/70 to-blue-900/80 flex items-center justify-center">
-                            <Sparkles className="w-12 h-12 text-indigo-300 opacity-80" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t lg:bg-gradient-to-r from-[#0A0B1E] via-[#0A0B1E]/35 to-transparent pointer-events-none" />
+                      <div className="lg:col-span-5">
+                        <div className="relative h-48 sm:h-56 lg:h-60 rounded-2xl overflow-hidden border border-blue-100/90 dark:border-indigo-500/20 bg-gradient-to-br from-blue-50 to-violet-50 dark:from-slate-800 dark:to-indigo-950">
+                          {!heroImgFailed ? (
+                            <img
+                              src={heroAiImg}
+                              alt="AMI'S AI visual centerpiece"
+                              loading="eager"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={() => setHeroImgFailed(true)}
+                              className="w-full h-full object-cover object-center"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <Sparkles className="w-10 h-10 text-blue-500 opacity-75" />
+                            </div>
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-tr from-blue-600/10 via-transparent to-violet-500/10 pointer-events-none" />
+                        </div>
                       </div>
                     </div>
                   </motion.section>
 
-                  {/* Welcome Greeting & Personality Alert */}
-                  <div className="text-center max-w-2xl mx-auto">
-                    <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {MAIN_WELCOME_GREETING}
-                    </p>
-                  </div>
-
-                  {/* Personality-Aware Welcome Alert Bubble (New Chats Only, Never Saved) */}
-                  <motion.div
-                    key={activePersonalityId}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.28, ease: 'easeOut' }}
-                    className="max-w-2xl mx-auto rounded-2xl border border-blue-200/80 dark:border-blue-800/60 bg-gradient-to-br from-blue-50/90 via-indigo-50/70 to-violet-50/80 dark:from-blue-950/40 dark:via-indigo-950/30 dark:to-violet-950/30 p-4 sm:p-5 shadow-xs"
-                  >
-                    <div className="flex items-start gap-3.5">
-                      <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-display text-xs font-semibold text-blue-700 dark:text-blue-300">
-                            {activePersonality.name} · Welcome
-                          </span>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Ready to chat &amp; help with homework
-                          </span>
-                        </div>
-                        <p className="text-sm sm:text-[15px] font-medium text-slate-800 dark:text-slate-100 leading-relaxed">
-                          {getPersonalityGreeting(activePersonalityId, customPersonalityPrompt)}
-                        </p>
-                      </div>
-                    </div>
-                  </motion.div>
-
-                  {/* Personality Selector Strip */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        AI Personality Mode
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        Active: <strong className="text-slate-900 dark:text-white">{activePersonality.name}</strong>
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {personalities.map((p) => {
-                        const selected = p.id === activePersonalityId;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => handlePersonalitySelect(p.id)}
-                            className={`p-2.5 rounded-xl border text-left transition-colors ${
-                              selected
-                                ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200'
-                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700'
-                            }`}
-                          >
-                            <p className="text-xs font-semibold truncate">{p.name}</p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
-                              {p.tagline}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {(activePersonalityId === 'custom' || showCustomEditor) && (
-                      <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 space-y-2">
-                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          Describe your Custom AI Personality
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={customPersonalityPrompt}
-                          onChange={(e) => {
-                            setCustomPersonalityPrompt(e.target.value);
-                            handleUpdateSettings({ customPersonalityPrompt: e.target.value });
-                          }}
-                          placeholder="e.g., Speak like a sharp tech founder who uses punchy metaphors and gives actionable next steps..."
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Suggested Prompts */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {currentSuggestions.map((prompt, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleSendMessage(prompt)}
-                        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-400 dark:hover:border-blue-700 text-left transition-colors group"
-                      >
-                        <p className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                          {prompt}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Quick-Access Tools & Recent Chats */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                    <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                          <Wrench className="w-4 h-4 text-blue-600" />
-                          <span>Quick-Access AI Tools</span>
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => setActiveView('tools')}
-                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          View All
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {tools.slice(0, 4).map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => setActiveView('tools')}
-                            className="p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-700 text-left transition-colors"
-                          >
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                              {t.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate">{t.category}</p>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
-                          Recent Conversations
-                        </h3>
-                        {usage && (
-                          <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                            {usage.usedToday}/{usage.dailyLimit} today
-                          </span>
-                        )}
-                      </div>
-                      {conversations.length === 0 ? (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 py-5 text-center">
-                          Start your first conversation below to save it here.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {conversations.slice(0, 4).map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => handleSelectConversation(c.id)}
-                              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-slate-50/70 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
-                            >
-                              <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                {c.title}
-                              </span>
-                              <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
-                                {c.updated_at.slice(5, 10)}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-                  {/* Active Personality Switcher Strip inside Chat */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70 dark:border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-blue-600" />
-                      <label className="text-xs text-slate-500 dark:text-slate-400">Personality:</label>
+                  {/* Neat 5-Personality Selector */}
+                  <section className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h2 className="font-display text-sm font-semibold text-slate-800 dark:text-slate-100">
+                        Choose AI Personality
+                      </h2>
                       <select
+                        id="welcome-personality-select"
+                        aria-label="All AI Personalities"
                         value={activePersonalityId}
                         onChange={(e) => handlePersonalitySelect(e.target.value)}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
+                        className="px-3 py-1.5 rounded-xl border border-blue-100 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200"
                       >
                         {personalities.map((p) => (
                           <option key={p.id} value={p.id}>
@@ -1388,12 +1558,172 @@ export default function App() {
                         ))}
                       </select>
                     </div>
-                    {usage && (
-                      <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {usage.usedToday}/{usage.dailyLimit} daily messages
-                      </span>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                      {featuredPersonalities.map((p) => {
+                        const selected = p.id === activePersonalityId;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handlePersonalitySelect(p.id)}
+                            className={`p-3.5 rounded-2xl border text-left transition-all ${
+                              selected
+                                ? 'border-blue-500 bg-gradient-to-br from-blue-50 to-violet-50/80 dark:from-blue-950/50 dark:to-violet-950/40 text-blue-700 dark:text-blue-200 shadow-xs'
+                                : 'border-blue-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-200 dark:hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`p-1.5 rounded-lg shrink-0 ${
+                                  selected
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-blue-50 dark:bg-slate-800 text-blue-600 dark:text-blue-400'
+                                }`}
+                              >
+                                {getPersonalityIcon(p.id)}
+                              </span>
+                              <span className="text-xs font-semibold truncate">{p.name}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-2 leading-relaxed">
+                              {p.tagline}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(activePersonalityId === 'custom' || showCustomEditor) && (
+                      <div className="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 space-y-2">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Describe your Custom AI Personality
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={customPersonalityPrompt}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            customPersonalityPromptRef.current = val;
+                            setCustomPersonalityPrompt(val);
+                            handleUpdateSettings({ customPersonalityPrompt: val });
+                            if (activeConversationIdRef.current) {
+                              apiJson(`/api/conversations/${activeConversationIdRef.current}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                  personalityId: activePersonalityIdRef.current,
+                                  customPersonalityPrompt: val,
+                                }),
+                              }).catch(() => {});
+                            }
+                          }}
+                          placeholder="e.g., Speak like a sharp tech founder who uses punchy metaphors..."
+                          className="w-full px-3 py-2 rounded-lg border border-blue-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    )}
+                  </section>
+                </div>
+              </div>
+            ) : (
+              /* Clean Active Chat Interface */
+              <>
+                {/* Active Personality Bar */}
+                <div className="border-b border-blue-100/80 dark:border-slate-800 bg-white/85 dark:bg-[#0F141F]/80 px-4 sm:px-6 py-2.5 shrink-0">
+                  <div className="max-w-3xl mx-auto space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shrink-0">
+                          {getPersonalityIcon(activePersonality.id)}
+                        </span>
+                        <label htmlFor="active-personality-select" className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                          Personality:
+                        </label>
+                        <select
+                          id="active-personality-select"
+                          value={activePersonalityId}
+                          onChange={(e) => handlePersonalitySelect(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-blue-100 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
+                        >
+                          {personalities.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleNewChat}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>New Chat</span>
+                      </button>
+                    </div>
+
+                    {(activePersonalityId === 'custom' || showCustomEditor) && (
+                      <div className="p-2.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 space-y-1.5">
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          Custom Personality Instructions
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={customPersonalityPrompt}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            customPersonalityPromptRef.current = val;
+                            setCustomPersonalityPrompt(val);
+                            handleUpdateSettings({ customPersonalityPrompt: val });
+                            if (activeConversationIdRef.current) {
+                              apiJson(`/api/conversations/${activeConversationIdRef.current}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({
+                                  personalityId: activePersonalityIdRef.current,
+                                  customPersonalityPrompt: val,
+                                }),
+                              }).catch(() => {});
+                            }
+                          }}
+                          placeholder="Describe the tone, persona, or style you want AMI'S AI to adopt..."
+                          className="w-full px-3 py-1.5 rounded-lg border border-blue-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
                     )}
                   </div>
+                </div>
+
+                {/* Spacious Scrollable Chat Area */}
+                <div className="flex-1 overflow-y-auto">
+                  {messages.length === 0 && !isStreaming ? (
+                    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+                      <div className="text-center space-y-2 max-w-xl mx-auto">
+                        <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-50 to-violet-100 dark:from-blue-950/60 dark:to-violet-950/60 text-blue-600 dark:text-blue-400 mx-auto">
+                          {getPersonalityIcon(activePersonality.id)}
+                        </div>
+                        <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+                          {activePersonality.name}
+                        </h2>
+                        <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                          {getPersonalityGreeting(activePersonalityId, customPersonalityPrompt)}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {currentSuggestions.map((prompt, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleSendMessage(prompt)}
+                            className="p-3.5 rounded-xl border border-blue-100 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700 text-left transition-colors group shadow-2xs"
+                          >
+                            <p className="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                              {prompt}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6">
 
                   {/* Message Thread */}
                   {messages.map((msg) => {
@@ -1530,18 +1860,53 @@ export default function App() {
                                   </button>
                                 ) : (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSpeakMessage(msg)}
-                                      title={speakingMsgId === msg.id ? 'Stop speaking' : 'Listen to response'}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
-                                    >
-                                      {speakingMsgId === msg.id ? (
-                                        <VolumeX className="w-3.5 h-3.5 text-blue-600" />
-                                      ) : (
+                                    {speakingMsgId === msg.id ? (
+                                      <div className="inline-flex items-center gap-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 px-1.5 py-0.5">
+                                        {ttsStatus === 'loading' ? (
+                                          <span className="text-[11px] text-blue-600 dark:text-blue-300 px-1">
+                                            Preparing audio...
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={handleTogglePauseResumeSpeech}
+                                            title={ttsStatus === 'paused' ? 'Resume speech' : 'Pause speech'}
+                                            className="p-1 rounded text-blue-600 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+                                          >
+                                            {ttsStatus === 'paused' ? (
+                                              <Play className="w-3.5 h-3.5" />
+                                            ) : (
+                                              <Pause className="w-3.5 h-3.5" />
+                                            )}
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={stopSpeechPlayback}
+                                          title="Stop speaking"
+                                          className="p-1 rounded text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition-colors"
+                                        >
+                                          <VolumeX className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setSettingsModal({ open: true, tab: 'voice' })}
+                                          title="Voice & speed settings"
+                                          className="text-[11px] font-medium text-slate-500 hover:text-blue-600 px-1"
+                                        >
+                                          {settings.voiceName} · {settings.voiceSpeed.toFixed(1)}x
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSpeakMessage(msg)}
+                                        title="Listen to response"
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
+                                      >
                                         <Volume2 className="w-3.5 h-3.5" />
-                                      )}
-                                    </button>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleRegenerate(msg.id)}
@@ -1613,12 +1978,25 @@ export default function App() {
                     </div>
                   )}
                   <div ref={messagesEndRef} />
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
 
-            {/* Bottom Composer */}
-            <div className="border-t border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#0F141F]/95 px-4 py-3.5 shrink-0">
+            {/* Inline Live Voice Conversation Dock (keeps chat visible above) */}
+            <VoiceConversationModal
+              isOpen={voiceModalOpen}
+              onClose={() => setVoiceModalOpen(false)}
+              personality={activePersonality}
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              onSendSpokenTurn={handleSendVoiceTurn}
+              onInterruptStream={handleStopGeneration}
+            />
+
+            {/* Bottom Composer (cleanly anchored at bottom on Homepage and Chat Screen) */}
+            <div className="border-t border-blue-100/80 dark:border-slate-800 bg-white/95 dark:bg-[#0F141F]/95 px-4 py-3 shrink-0">
               <div className="max-w-3xl mx-auto space-y-2.5">
                 {/* Pending Attachments */}
                 {attachments.length > 0 && (
@@ -1655,10 +2033,10 @@ export default function App() {
                     onCancel={() => setShowRecorder(false)}
                   />
                 ) : (
-                  <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-2 focus-within:ring-2 focus-within:ring-blue-500/30 transition-shadow">
+                  <div className="rounded-2xl border border-blue-100 dark:border-slate-700 bg-[#F8FAFF] dark:bg-slate-900 p-2 focus-within:ring-2 focus-within:ring-blue-500/25 transition-shadow shadow-2xs">
                     <textarea
                       ref={composerTextareaRef}
-                      rows={messages.length === 0 ? 3 : 2}
+                      rows={messages.length === 0 ? 2 : 2}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onPaste={(e) => {
@@ -1677,7 +2055,7 @@ export default function App() {
                           handleSendMessage();
                         }
                       }}
-                      placeholder={`Message ${activePersonality.name}... (upload files or record voice)`}
+                      placeholder={`Message ${activePersonality.name}...`}
                       className="w-full px-3 py-1.5 bg-transparent text-sm sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none resize-none max-h-48"
                     />
                     <div className="flex items-center justify-between gap-2 pt-1.5 px-1">
@@ -1694,27 +2072,42 @@ export default function App() {
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
                           disabled={uploadingFile}
-                          title="Attach images, PDFs, or documents"
-                          className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                          title="Attach files or images"
+                          className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
                         >
-                          <Paperclip className="w-4 h-4" />
+                          <Plus className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setShowRecorder(true)}
+                          onClick={() => {
+                            setActiveView('chat');
+                            setInChatSession(true);
+                            setShowRecorder(true);
+                          }}
                           title="Record voice message"
-                          className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                          className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
                         >
                           <Mic className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setVoiceModalOpen(true)}
-                          title="Real-time voice conversation"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+                          onClick={() => {
+                            setActiveView('chat');
+                            setVoiceModalOpen((v) => {
+                              const next = !v;
+                              if (next) setInChatSession(true);
+                              return next;
+                            });
+                          }}
+                          title="Toggle live voice conversation"
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            voiceModalOpen
+                              ? 'bg-blue-600 text-white shadow-xs'
+                              : 'text-blue-600 dark:text-blue-400 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/50'
+                          }`}
                         >
                           <Radio className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">Live Voice</span>
+                          <span>Voice Live</span>
                         </button>
                       </div>
 
@@ -1727,7 +2120,7 @@ export default function App() {
                             type="button"
                             onClick={handleStopGeneration}
                             title="Stop generation"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0"
                           >
                             <Square className="w-3.5 h-3.5 fill-current" />
                             <span>Stop</span>
@@ -1738,7 +2131,7 @@ export default function App() {
                             onClick={() => handleSendMessage()}
                             disabled={(!input.trim() && attachments.length === 0) || uploadingFile}
                             title="Send message"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition-colors disabled:opacity-40"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-violet-500 hover:from-blue-700 hover:to-violet-600 text-white text-xs font-medium transition-all disabled:opacity-40 whitespace-nowrap shrink-0"
                           >
                             <ArrowUp className="w-4 h-4" />
                             <span className="hidden sm:inline">Send</span>
@@ -1753,22 +2146,6 @@ export default function App() {
           </div>
         )}
       </div>
-
-      {/* Real-Time Voice Conversation Modal */}
-      <VoiceConversationModal
-        isOpen={voiceModalOpen}
-        onClose={() => setVoiceModalOpen(false)}
-        conversationId={activeConversationId}
-        onConversationCreated={(id) => {
-          setActiveConversationId(id);
-          handleSelectConversation(id);
-          loadConversations();
-        }}
-        personality={activePersonality}
-        customPersonalityPrompt={customPersonalityPrompt}
-        settings={settings}
-        onUpdateSettings={handleUpdateSettings}
-      />
 
       {/* Settings Modal */}
       <SettingsModal
