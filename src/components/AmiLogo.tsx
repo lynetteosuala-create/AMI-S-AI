@@ -25,13 +25,15 @@ export const AmiLogo: React.FC<AmiLogoProps> = ({
         className="shrink-0"
       >
         <defs>
-          <linearGradient id="amiGradPrimary" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#2563EB" />
-            <stop offset="100%" stopColor="#0EA5E9" />
+          <linearGradient id="amiGradPrimary" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#0EA5E9" />
+            <stop offset="38%" stopColor="#14B8A6" />
+            <stop offset="72%" stopColor="#8B5CF6" />
+            <stop offset="100%" stopColor="#EC4899" />
           </linearGradient>
           <linearGradient id="amiGradInner" x1="12" y1="10" x2="28" y2="30" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="100%" stopColor="#DBEAFE" />
+            <stop offset="100%" stopColor="#E0F2FE" />
           </linearGradient>
         </defs>
         <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#amiGradPrimary)" />
@@ -39,7 +41,7 @@ export const AmiLogo: React.FC<AmiLogoProps> = ({
           d="M20 9.5L29.5 29H25.2L23.2 24.4H16.8L14.8 29H10.5L20 9.5ZM20 15.1L18.1 21H21.9L20 15.1Z"
           fill="url(#amiGradInner)"
         />
-        <circle cx="30" cy="11" r="2.2" fill="#BAE6FD" />
+        <circle cx="30" cy="11" r="2.3" fill="#FDE7F3" />
       </svg>
       {showWordmark && (
         <span

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { apiJson, setSessionToken } from '../lib/api.ts';
+import { playInteractionSound, setSoundPreferences } from '../lib/sounds.ts';
 import type { Personality, User, UserSettings } from '../types.ts';
 
 interface SettingsModalProps {
@@ -418,6 +419,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-4 h-4 accent-blue-600"
                   />
                 </label>
+
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Relaxing Pop &amp; Interaction Sounds
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Soft water-drop pops on button clicks and gentle chimes for replies.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.soundEnabled}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setSoundPreferences(next, settings.soundVolume);
+                        onUpdateSettings({ soundEnabled: next });
+                        if (next) playInteractionSound('pop', true);
+                      }}
+                      className="w-4 h-4 accent-sky-600 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-sm font-medium text-slate-900 dark:text-white mb-1.5">
+                      <span>Interaction Sound Volume</span>
+                      <span className="font-mono tabular-nums">{Math.round(settings.soundVolume * 100)}%</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={settings.soundVolume}
+                        onChange={(e) => {
+                          const vol = Number(e.target.value);
+                          setSoundPreferences(settings.soundEnabled, vol);
+                          onUpdateSettings({ soundVolume: vol });
+                        }}
+                        className="flex-1 accent-sky-600"
+                      />
+                      <button
+                        type="button"
+                        data-sound="none"
+                        onClick={() => playInteractionSound('send', true)}
+                        className="px-3 py-1.5 rounded-lg border border-sky-200 dark:border-slate-700 bg-sky-50 dark:bg-slate-800 text-xs font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-slate-700 transition-colors shrink-0"
+                      >
+                        Test Pop
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

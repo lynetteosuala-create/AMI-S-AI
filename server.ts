@@ -28,6 +28,8 @@ import {
   setPlatformConfigValue,
 } from './server/db.ts';
 import {
+  detectChatVisualIntent,
+  generateOrEditImage,
   generateSpeechWav,
   isGeminiConfigured,
   streamConversationResponse,
@@ -35,14 +37,50 @@ import {
   transcribeAudioBuffer,
 } from './server/gemini.ts';
 
+import type { NextFunction } from 'express';
+
 dotenv.config();
 initDatabase();
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '4mb' }));
+
+// Health endpoint available immediately even before auth context or Vite readiness
+app.get('/api/health', (_req, res) => {
+  let dbReady = false;
+  try {
+    db.prepare('SELECT 1').get();
+    dbReady = true;
+  } catch {
+    dbReady = false;
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    ok: true,
+    status: 'ready',
+    dbReady,
+    aiConfigured: isGeminiConfigured(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.use('/api', (_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
+
 app.use(verifySameOriginForCookieMutation);
 app.use(attachAuthContext);
+
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
 
 const ALLOWED_UPLOAD_MIMES = new Set([
   'image/png',
@@ -104,8 +142,9 @@ function getOrInitSettings(ownerKey: string) {
       INSERT INTO user_settings (
         owner_key, theme, default_personality_id, custom_personality_prompt,
         voice_name, voice_speed, voice_volume, auto_speak_voice, language,
-        stream_responses, enter_to_send, save_history, notifications_enabled, updated_at
-      ) VALUES (?, 'light', 'savage', '', 'Kore', 1.0, 1.0, 1, 'en', 1, 1, 1, 1, ?)
+        stream_responses, enter_to_send, save_history, notifications_enabled,
+        sound_enabled, sound_volume, updated_at
+      ) VALUES (?, 'light', 'savage', '', 'Kore', 1.0, 1.0, 1, 'en', 1, 1, 1, 1, 1, 0.45, ?)
     `).run(ownerKey, now);
     row = db.prepare('SELECT * FROM user_settings WHERE owner_key = ?').get(ownerKey) as Record<string, unknown>;
   }
@@ -122,6 +161,8 @@ function getOrInitSettings(ownerKey: string) {
     enterToSend: Boolean(row.enter_to_send),
     saveHistory: Boolean(row.save_history),
     notificationsEnabled: Boolean(row.notifications_enabled),
+    soundEnabled: row.sound_enabled === undefined ? true : Boolean(row.sound_enabled),
+    soundVolume: typeof row.sound_volume === 'number' ? Number(row.sound_volume) : 0.45,
   };
 }
 
@@ -517,14 +558,18 @@ app.put('/api/settings', (req, res) => {
     saveHistory: typeof b.saveHistory === 'boolean' ? b.saveHistory : current.saveHistory,
     notificationsEnabled:
       typeof b.notificationsEnabled === 'boolean' ? b.notificationsEnabled : current.notificationsEnabled,
+    soundEnabled: typeof b.soundEnabled === 'boolean' ? b.soundEnabled : current.soundEnabled,
+    soundVolume:
+      typeof b.soundVolume === 'number' ? Math.min(1.0, Math.max(0.0, b.soundVolume)) : current.soundVolume,
   };
 
   db.prepare(`
     INSERT INTO user_settings (
       owner_key, theme, default_personality_id, custom_personality_prompt,
       voice_name, voice_speed, voice_volume, auto_speak_voice, language,
-      stream_responses, enter_to_send, save_history, notifications_enabled, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      stream_responses, enter_to_send, save_history, notifications_enabled,
+      sound_enabled, sound_volume, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(owner_key) DO UPDATE SET
       theme = excluded.theme,
       default_personality_id = excluded.default_personality_id,
@@ -538,6 +583,8 @@ app.put('/api/settings', (req, res) => {
       enter_to_send = excluded.enter_to_send,
       save_history = excluded.save_history,
       notifications_enabled = excluded.notifications_enabled,
+      sound_enabled = excluded.sound_enabled,
+      sound_volume = excluded.sound_volume,
       updated_at = excluded.updated_at
   `).run(
     ownerKey,
@@ -553,6 +600,8 @@ app.put('/api/settings', (req, res) => {
     next.enterToSend ? 1 : 0,
     next.saveHistory ? 1 : 0,
     next.notificationsEnabled ? 1 : 0,
+    next.soundEnabled ? 1 : 0,
+    next.soundVolume,
     new Date().toISOString()
   );
 
@@ -782,11 +831,17 @@ app.get('/api/share/:token', (req, res) => {
 
   res.json({
     conversation: conv,
-    messages: messages.map((m) => ({
-      ...m,
-      attachments: JSON.parse((m.attachments_json as string) || '[]'),
-      linkPreviews: JSON.parse((m.link_previews_json as string) || '[]'),
-    })),
+    messages: messages.map((m) => {
+      const parsedAtts = JSON.parse((m.attachments_json as string) || '[]') as Array<Record<string, unknown>>;
+      return {
+        ...m,
+        attachments: parsedAtts.map((a) => ({
+          ...a,
+          url: typeof a.id === 'string' ? `/api/uploads/${a.id}?share=${encodeURIComponent(req.params.token)}` : a.url,
+        })),
+        linkPreviews: JSON.parse((m.link_previews_json as string) || '[]'),
+      };
+    }),
   });
 });
 
@@ -892,11 +947,28 @@ app.get('/api/uploads/:id', (req, res) => {
   if (!row) {
     return res.status(404).json({ error: 'File not found.' });
   }
+  const shareToken = typeof req.query.share === 'string' ? req.query.share.trim() : '';
+  let canAccessShared = false;
+  if (shareToken) {
+    const sharedConv = db
+      .prepare('SELECT id FROM conversations WHERE share_token = ? AND is_shared = 1')
+      .get(shareToken) as { id: string } | undefined;
+    if (sharedConv) {
+      const msgWithAttachment = db
+        .prepare('SELECT 1 FROM messages WHERE conversation_id = ? AND attachments_json LIKE ? LIMIT 1')
+        .get(sharedConv.id, `%${row.id}%`);
+      if (msgWithAttachment) {
+        canAccessShared = true;
+      }
+    }
+  }
+
   const canAccessUpload =
     row.owner_key === ownerKey ||
     (req.user && row.user_id === req.user.id) ||
     (req.user && req.workspaceKey && row.owner_key === req.workspaceKey && !row.user_id) ||
-    req.user?.role === 'admin';
+    req.user?.role === 'admin' ||
+    canAccessShared;
   if (!canAccessUpload) {
     return res.status(403).json({ error: 'Access denied.' });
   }
@@ -906,9 +978,13 @@ app.get('/api/uploads/:id', (req, res) => {
     return res.status(404).json({ error: 'File missing from storage.' });
   }
 
+  const dispositionType = req.query.download === '1' ? 'attachment' : 'inline';
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', row.mime_type || 'application/octet-stream');
-  res.setHeader('Content-Disposition', `inline; filename="${row.original_name.replace(/[^a-zA-Z0-9._-]/g, '_')}"`);
+  res.setHeader(
+    'Content-Disposition',
+    `${dispositionType}; filename="${row.original_name.replace(/[^a-zA-Z0-9._-]/g, '_')}"`
+  );
   fs.createReadStream(resolved).pipe(res);
 });
 
@@ -930,7 +1006,7 @@ app.delete('/api/uploads/:id', (req, res) => {
 
 // ---------- AUDIO TRANSCRIPTION & TEXT-TO-SPEECH ----------
 
-app.post('/api/audio/transcribe', memoryAudioUpload.single('audio'), async (req, res) => {
+app.post('/api/audio/transcribe', memoryAudioUpload.single('audio'), asyncHandler(async (req, res) => {
   if (!isGeminiConfigured()) {
     return res.status(503).json({ error: 'Gemini API key is not configured in Settings > Secrets.' });
   }
@@ -945,9 +1021,9 @@ app.post('/api/audio/transcribe', memoryAudioUpload.single('audio'), async (req,
     logPlatformError('transcribe', msg, '', req.user?.id || null);
     res.status(500).json({ error: msg });
   }
-});
+}));
 
-app.post('/api/audio/tts', async (req, res) => {
+app.post('/api/audio/tts', asyncHandler(async (req, res) => {
   if (!isGeminiConfigured()) {
     return res.status(503).json({ error: 'Gemini API key is not configured in Settings > Secrets.' });
   }
@@ -965,7 +1041,7 @@ app.post('/api/audio/tts', async (req, res) => {
     logPlatformError('tts', msg, '', req.user?.id || null);
     res.status(500).json({ error: msg });
   }
-});
+}));
 
 // ---------- LINK PREVIEW (DISABLED) ----------
 
@@ -975,7 +1051,7 @@ app.post('/api/link-preview', (_req, res) => {
 
 // ---------- AI CHAT STREAMING ENGINE ----------
 
-app.post('/api/chat/stream', async (req, res) => {
+app.post('/api/chat/stream', asyncHandler(async (req, res) => {
   const cfg = getPlatformConfig();
   if (cfg.maintenance_mode === 'true' && req.user?.role !== 'admin') {
     return res.status(503).json({ error: 'AMI\'S AI is currently undergoing brief maintenance. Please try again shortly.' });
@@ -1008,6 +1084,8 @@ app.post('/api/chat/stream', async (req, res) => {
     linkPreviews = [],
     editMessageId = null,
     regenerateFromMessageId = null,
+    imageAction = null,
+    sourceAttachmentId = null,
   } = req.body || {};
 
   if (typeof message === 'string' && containsDisallowedUrl(message)) {
@@ -1064,6 +1142,7 @@ app.post('/api/chat/stream', async (req, res) => {
       : ((conv.custom_personality_prompt as string) || settings.customPersonalityPrompt || '');
 
   // Handle edit or regenerate by trimming subsequent messages cleanly
+  let regenTargetGeneratedImage = false;
   if (editMessageId) {
     const target = db
       .prepare('SELECT id, created_at FROM messages WHERE id = ? AND conversation_id = ?')
@@ -1074,14 +1153,36 @@ app.post('/api/chat/stream', async (req, res) => {
     }
   } else if (regenerateFromMessageId) {
     const target = db
-      .prepare('SELECT id, created_at, role FROM messages WHERE id = ? AND conversation_id = ?')
-      .get(regenerateFromMessageId, convId!) as { id: string; created_at: string; role: string } | undefined;
+      .prepare('SELECT id, created_at, role, attachments_json FROM messages WHERE id = ? AND conversation_id = ?')
+      .get(regenerateFromMessageId, convId!) as
+      | { id: string; created_at: string; role: string; attachments_json: string }
+      | undefined;
     if (target) {
+      try {
+        const atts = JSON.parse(target.attachments_json || '[]') as Array<{ generated?: boolean }>;
+        if (atts.some((a) => a.generated)) {
+          regenTargetGeneratedImage = true;
+        }
+      } catch {
+        // Ignore malformed attachment JSON
+      }
       if (target.role === 'assistant') {
         db.prepare('DELETE FROM messages WHERE conversation_id = ? AND created_at >= ?').run(convId!, target.created_at);
       } else {
         db.prepare('DELETE FROM messages WHERE conversation_id = ? AND created_at > ?').run(convId!, target.created_at);
       }
+    }
+  } else if (imageAction === 'regenerate' || imageAction === 'variation') {
+    // Regenerate / Variation triggered from an existing image card:
+    // No duplicate user bubble required unless user supplied new prompt text.
+    if (typeof message === 'string' && message.trim() && imageAction === 'variation') {
+      const now = new Date().toISOString();
+      const userMsgId = crypto.randomUUID();
+      db.prepare(`
+        INSERT INTO messages (id, conversation_id, role, content, attachments_json, link_previews_json, personality_id, model, token_estimate, created_at)
+        VALUES (?, ?, 'user', ?, '[]', '[]', ?, ?, ?, ?)
+      `).run(userMsgId, convId!, message.trim(), activePersonalityId, cfg.default_model || 'gemini-4-hydrogen', 10, now);
+      db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, convId!);
     }
   } else {
     const cleanClientMsgId =
@@ -1114,7 +1215,6 @@ app.post('/api/chat/stream', async (req, res) => {
         now
       );
 
-      // Update conversation title if it was default "New Conversation"
       if (conv.title === 'New Conversation' && textMsg) {
         const smartTitle = textMsg.replace(/\s+/g, ' ').slice(0, 52);
         db.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').run(smartTitle, now, convId!);
@@ -1122,13 +1222,12 @@ app.post('/api/chat/stream', async (req, res) => {
         db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, convId!);
       }
     } else {
-      // Retry of an existing user message: remove any partial/aborted messages after it so history ends on the user turn
       db.prepare('DELETE FROM messages WHERE conversation_id = ? AND created_at > ?').run(convId!, existingMsg.created_at);
       db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, convId!);
     }
   }
 
-  // Load full message history for multi-turn context
+  // Load full message history for multi-turn context & visual intent detection
   const historyRows = db
     .prepare('SELECT role, content, attachments_json, link_previews_json FROM messages WHERE conversation_id = ? ORDER BY created_at ASC')
     .all(convId!) as Array<{
@@ -1156,8 +1255,176 @@ app.post('/api/chat/stream', async (req, res) => {
     }
   });
 
+  // Determine latest user prompt & image context
+  const lastUserMsg = [...historyRows].reverse().find((h) => h.role === 'user');
+  const activeUserText =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : lastUserMsg?.content || '';
+
+  let currentImageIds: string[] = [];
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    currentImageIds = attachments
+      .filter((a: { kind?: string; id?: string }) => a?.kind === 'image' && typeof a?.id === 'string')
+      .map((a: { id: string }) => a.id);
+  } else if (lastUserMsg?.attachments_json) {
+    try {
+      const parsed = JSON.parse(lastUserMsg.attachments_json) as Array<{ kind?: string; id?: string }>;
+      currentImageIds = parsed.filter((a) => a.kind === 'image' && a.id).map((a) => a.id!);
+    } catch {
+      // Ignore
+    }
+  }
+
+  let latestConversationImageId: string | null = null;
+  let latestConversationImagePrompt: string | null = null;
+  for (let i = historyRows.length - 1; i >= 0; i--) {
+    try {
+      const atts = JSON.parse(historyRows[i].attachments_json || '[]') as Array<{
+        id?: string;
+        kind?: string;
+        imagePrompt?: string;
+      }>;
+      const imgAtt = [...atts].reverse().find((a) => a.kind === 'image' && a.id);
+      if (imgAtt?.id) {
+        latestConversationImageId = imgAtt.id;
+        latestConversationImagePrompt = imgAtt.imagePrompt || null;
+        break;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  const effectiveAction =
+    imageAction === 'generate' || imageAction === 'regenerate' || imageAction === 'variation' || imageAction === 'edit'
+      ? imageAction
+      : regenTargetGeneratedImage
+        ? 'regenerate'
+        : null;
+
   let fullReply = '';
   try {
+    const visualIntent = await detectChatVisualIntent({
+      message: activeUserText,
+      explicitAction: effectiveAction,
+      explicitTargetAttachmentId: typeof sourceAttachmentId === 'string' ? sourceAttachmentId : null,
+      currentImageIds,
+      latestConversationImageId,
+      latestConversationImagePrompt,
+    });
+
+    if (visualIntent.kind === 'generate_image' || visualIntent.kind === 'edit_image') {
+      const statusMessage =
+        effectiveAction === 'variation'
+          ? 'Creating image variation...'
+          : visualIntent.kind === 'edit_image'
+            ? 'Editing your image...'
+            : 'Generating your image...';
+      sendSse({
+        type: 'status',
+        phase: visualIntent.kind === 'edit_image' ? 'editing_image' : 'generating_image',
+        message: statusMessage,
+      });
+
+      const genResult = await generateOrEditImage({
+        prompt: visualIntent.imagePrompt,
+        aspectRatio: visualIntent.aspectRatio,
+        needsHighQuality: visualIntent.needsHighQuality,
+        sourceAttachmentId: visualIntent.kind === 'edit_image' ? visualIntent.targetAttachmentId : null,
+        personalityId: activePersonalityId,
+      });
+
+      const ext =
+        genResult.mimeType.includes('jpeg') || genResult.mimeType.includes('jpg')
+          ? '.jpg'
+          : genResult.mimeType.includes('webp')
+            ? '.webp'
+            : '.png';
+      const uploadId = crypto.randomUUID();
+      const storageFilename = `${uploadId}${ext}`;
+      const filePath = path.join(UPLOAD_DIR, storageFilename);
+      fs.writeFileSync(filePath, genResult.buffer);
+
+      const safeTitleSlug = visualIntent.imagePrompt
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 36);
+      const originalName = `${safeTitleSlug || 'amis-ai-image'}${ext}`;
+      const now = new Date().toISOString();
+
+      db.prepare(`
+        INSERT INTO uploads (id, owner_key, user_id, original_name, mime_type, size_bytes, storage_filename, extracted_text, kind, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, '', 'image', ?)
+      `).run(
+        uploadId,
+        ownerKey,
+        req.user?.id || null,
+        originalName,
+        genResult.mimeType,
+        genResult.buffer.length,
+        storageFilename,
+        now
+      );
+
+      const generatedAttachment = {
+        id: uploadId,
+        originalName,
+        mimeType: genResult.mimeType,
+        sizeBytes: genResult.buffer.length,
+        kind: 'image' as const,
+        url: `/api/uploads/${uploadId}`,
+        generated: true,
+        imagePrompt: visualIntent.imagePrompt,
+        aspectRatio: visualIntent.aspectRatio,
+        model: genResult.model,
+        ...(visualIntent.kind === 'edit_image' ? { sourceAttachmentId: visualIntent.targetAttachmentId } : {}),
+      };
+
+      const defaultCaption =
+        effectiveAction === 'variation'
+          ? 'Here is a fresh variation based on that image.'
+          : visualIntent.kind === 'edit_image'
+            ? 'Here is your edited image.'
+            : 'Here is the image I created for you.';
+      const assistantCaption = genResult.captionText || defaultCaption;
+
+      const assistantMsgId = crypto.randomUUID();
+      db.prepare(`
+        INSERT INTO messages (id, conversation_id, role, content, attachments_json, link_previews_json, personality_id, model, token_estimate, created_at)
+        VALUES (?, ?, 'assistant', ?, ?, '[]', ?, ?, ?, ?)
+      `).run(
+        assistantMsgId,
+        convId!,
+        assistantCaption,
+        JSON.stringify([generatedAttachment]),
+        activePersonalityId,
+        genResult.model,
+        250,
+        now
+      );
+      db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, convId!);
+      incrementUsage(req, 250);
+
+      sendSse({
+        type: 'image',
+        attachment: generatedAttachment,
+        caption: assistantCaption,
+      });
+      sendSse({
+        type: 'done',
+        conversationId: convId,
+        messageId: assistantMsgId,
+        personalityId: activePersonalityId,
+        attachments: [generatedAttachment],
+        usage: getUsageInfo(req),
+        aborted: false,
+      });
+      res.end();
+      return;
+    }
+
     for await (const chunk of streamConversationResponse({
       history: historyRows.map((h) => ({
         role: h.role,
@@ -1199,11 +1466,6 @@ app.post('/api/chat/stream', async (req, res) => {
       incrementUsage(req, tokenEst);
     }
 
-    if (!settings.saveHistory) {
-      // If user disabled history saving, remove persisted rows after replying?
-      // Wait: keep current session in UI, or honor flag on conversation list
-    }
-
     sendSse({
       type: 'done',
       conversationId: convId,
@@ -1233,11 +1495,11 @@ app.post('/api/chat/stream', async (req, res) => {
     sendSse({ type: 'error', error: errMsg });
     res.end();
   }
-});
+}));
 
 // ---------- AI TOOLS STREAMING ----------
 
-app.post('/api/tools/:id/run', async (req, res) => {
+app.post('/api/tools/:id/run', asyncHandler(async (req, res) => {
   if (!isGeminiConfigured()) {
     return res.status(503).json({
       error: 'Gemini API key is not configured yet. Please add GEMINI_API_KEY in Settings > Secrets.',
@@ -1300,7 +1562,7 @@ app.post('/api/tools/:id/run', async (req, res) => {
     res.write(`data: ${JSON.stringify({ type: 'error', error: errMsg })}\n\n`);
     res.end();
   }
-});
+}));
 
 // ---------- BILLING & USAGE ----------
 
@@ -1645,32 +1907,108 @@ app.delete('/api/admin/errors', requireAdmin, (_req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- VITE / STATIC SERVING ----------
+// ---------- API 404 & GLOBAL JSON ERROR HANDLER ----------
 
 app.use('/api', (_req, res) => {
-  res.status(404).json({ error: 'API endpoint not found.' });
+  res.status(404).type('application/json').json({ error: 'API endpoint not found.' });
 });
 
-async function startServer() {
-  const PORT = Number(process.env.PORT || 3000);
-  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
-    const vitePkg = 'vite';
-    const { createServer: createViteServer } = await import(/* @vite-ignore */ vitePkg);
-    const vite = await createViteServer({
-      server: { middlewareMode: true, allowedHosts: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const isApi = req.path.startsWith('/api') || req.originalUrl.startsWith('/api');
+  if (res.headersSent) {
+    try {
+      if (isApi && !res.writableEnded) {
+        const msg = err instanceof Error ? err.message : 'Unexpected server error.';
+        res.write(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`);
+        res.end();
+      }
+    } catch {
+      // Ignore stream close errors
+    }
+    return;
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AMI'S AI server listening on http://0.0.0.0:${PORT}`);
+  let statusCode = 500;
+  let errorMessage = 'Internal server error.';
+
+  if (err && typeof err === 'object') {
+    const anyErr = err as { status?: number; statusCode?: number; type?: string; code?: string; message?: string };
+    if (typeof anyErr.status === 'number') statusCode = anyErr.status;
+    else if (typeof anyErr.statusCode === 'number') statusCode = anyErr.statusCode;
+
+    if (anyErr.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      statusCode = 400;
+      errorMessage = 'Invalid JSON request body.';
+    } else if (anyErr.code === 'LIMIT_FILE_SIZE') {
+      statusCode = 413;
+      errorMessage = 'Uploaded file exceeds the maximum allowed size.';
+    } else if (typeof anyErr.message === 'string' && anyErr.message.trim()) {
+      errorMessage = anyErr.message;
+    }
+  }
+
+  if (statusCode >= 500) {
+    console.error(`[AMI'S AI API Error] ${req.method} ${req.originalUrl}:`, err);
+    logPlatformError('api_error', errorMessage, `${req.method} ${req.originalUrl}`, req.user?.id || null);
+  }
+
+  res.status(statusCode).type('application/json').json({ error: errorMessage });
+});
+
+// ---------- VITE / STATIC SERVING ----------
+
+function mountFrontendServing() {
+  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+    const vitePkg = 'vite';
+    const viteServerPromise = import(/* @vite-ignore */ vitePkg).then(({ createServer: createViteServer }) =>
+      createViteServer({
+        server: { middlewareMode: true, allowedHosts: true },
+        appType: 'spa',
+      })
+    );
+
+    app.use(async (req, res, next) => {
+      if (req.path.startsWith('/api')) {
+        return next();
+      }
+      try {
+        const vite = await viteServerPromise;
+        return vite.middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api')) {
+        return res.status(404).type('application/json').json({ error: 'API endpoint not found.' });
+      }
+      if (!fs.existsSync(indexHtmlPath)) {
+        return res.status(503).type('application/json').json({
+          error: 'Application frontend build is not available yet. Run npm run build.',
+        });
+      }
+      return res.sendFile(indexHtmlPath);
+    });
+  }
+}
+
+async function startServer() {
+  const portArgIdx = process.argv.indexOf('--port');
+  const cliPort =
+    portArgIdx !== -1 && process.argv[portArgIdx + 1] ? Number(process.argv[portArgIdx + 1]) : NaN;
+  const hostArgIdx = process.argv.indexOf('--host');
+  const cliHost =
+    hostArgIdx !== -1 && process.argv[hostArgIdx + 1] ? process.argv[hostArgIdx + 1] : '';
+
+  const PORT = Number(process.env.PORT || (Number.isFinite(cliPort) ? cliPort : 3000));
+  const HOST = cliHost || process.env.HOST || '0.0.0.0';
+  mountFrontendServing();
+  app.listen(PORT, HOST, () => {
+    console.log(`AMI'S AI server listening on http://${HOST}:${PORT}`);
   });
 }
 

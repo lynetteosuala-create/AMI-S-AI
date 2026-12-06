@@ -25,6 +25,8 @@ export interface UserSettings {
   enterToSend: boolean;
   saveHistory: boolean;
   notificationsEnabled: boolean;
+  soundEnabled: boolean;
+  soundVolume: number;
 }
 
 export interface Personality {
@@ -50,6 +52,8 @@ export interface ToolItem {
   sort_order: number;
 }
 
+export type ImageAction = 'generate' | 'regenerate' | 'variation' | 'edit';
+
 export interface UploadedAttachment {
   id: string;
   originalName: string;
@@ -58,6 +62,11 @@ export interface UploadedAttachment {
   kind: 'image' | 'pdf' | 'text' | 'document' | 'audio' | 'file';
   url: string;
   previewSnippet?: string;
+  generated?: boolean;
+  imagePrompt?: string;
+  aspectRatio?: string;
+  model?: string;
+  sourceAttachmentId?: string;
 }
 
 export interface LinkPreviewData {

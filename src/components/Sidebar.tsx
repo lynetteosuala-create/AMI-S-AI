@@ -124,10 +124,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onCloseMobile();
           }
         }}
-        className={`group relative rounded-xl px-2.5 py-2 cursor-pointer transition-colors ${
+        className={`group relative rounded-xl px-2.5 py-2 cursor-pointer transition-all ${
           isActive
-            ? 'bg-blue-50/90 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
-            : 'text-slate-700 dark:text-slate-300 hover:bg-blue-50/50 dark:hover:bg-slate-800/70'
+            ? 'bg-gradient-to-r from-sky-500/15 via-violet-500/10 to-pink-500/15 text-sky-800 dark:text-sky-200 ring-1 ring-sky-200/80 dark:ring-sky-700/50'
+            : 'text-slate-700 dark:text-slate-300 hover:bg-gradient-to-r hover:from-sky-50 hover:to-pink-50/70 dark:hover:bg-slate-800/70'
         }`}
       >
         {isEditing ? (
@@ -292,12 +292,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 border-r border-blue-100/80 dark:border-slate-800 bg-white/95 dark:bg-[#0F141F] flex flex-col transition-transform duration-200 ease-out shrink-0 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 border-r border-sky-200/70 dark:border-slate-800 bg-gradient-to-b from-white via-[#F4F9FF] to-[#FFF5FA] dark:from-[#0F141F] dark:via-[#111726] dark:to-[#0F141F] flex flex-col transition-transform duration-200 ease-out shrink-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full lg:hidden'
         }`}
       >
         {/* Top Brand Row */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-blue-100/70 dark:border-slate-800">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-sky-100/80 dark:border-slate-800">
           <button
             type="button"
             onClick={() => {
@@ -313,7 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             title="Collapse sidebar"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-sky-50 dark:hover:bg-slate-800"
           >
             <PanelLeftClose className="w-4 h-4 hidden lg:block" />
             <X className="w-4 h-4 lg:hidden" />
@@ -321,7 +321,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* New Chat + Search */}
-        <div className="p-3 space-y-2.5 border-b border-blue-100/70 dark:border-slate-800/80">
+        <div className="p-3 space-y-2.5 border-b border-sky-100/80 dark:border-slate-800/80">
           <button
             type="button"
             onClick={() => {
@@ -329,7 +329,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onNewChat();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-violet-500 hover:from-blue-700 hover:to-violet-600 text-white text-sm font-medium transition-all shadow-xs"
+            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 hover:from-sky-600 hover:via-violet-600 hover:to-pink-600 text-white text-sm font-semibold transition-all shadow-sm"
           >
             <Plus className="w-4 h-4" />
             <span>New Chat</span>
@@ -482,7 +482,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors text-left"
           >
-            <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-semibold shrink-0">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-sky-500 via-teal-400 to-pink-500 text-white flex items-center justify-center text-xs font-semibold shrink-0 shadow-xs">
               {user ? user.name.slice(0, 1).toUpperCase() : <UserIcon className="w-4 h-4" />}
             </div>
             <div className="min-w-0 flex-1">

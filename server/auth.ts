@@ -201,21 +201,25 @@ export function attachAuthContext(req: Request, res: Response, next: NextFunctio
 
   let user: AuthUser | null = null;
   if (rawToken) {
-    const tokenHash = hashToken(rawToken);
-    const row = db
-      .prepare(
-        `SELECT u.id, u.email, u.name, u.role, u.plan_id, u.status, u.daily_message_count,
-                u.total_messages, u.total_tokens_estimate, u.last_usage_date, u.created_at, s.expires_at
-         FROM sessions s
-         JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ?`
-      )
-      .get(tokenHash) as (AuthUser & { expires_at: string }) | undefined;
+    try {
+      const tokenHash = hashToken(rawToken);
+      const row = db
+        .prepare(
+          `SELECT u.id, u.email, u.name, u.role, u.plan_id, u.status, u.daily_message_count,
+                  u.total_messages, u.total_tokens_estimate, u.last_usage_date, u.created_at, s.expires_at
+           FROM sessions s
+           JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = ?`
+        )
+        .get(tokenHash) as (AuthUser & { expires_at: string }) | undefined;
 
-    if (row && new Date(row.expires_at).getTime() > Date.now() && row.status === 'active') {
-      const { expires_at: _exp, ...safeUser } = row;
-      user = safeUser;
-      req.sessionToken = rawToken;
+      if (row && new Date(row.expires_at).getTime() > Date.now() && row.status === 'active') {
+        const { expires_at: _exp, ...safeUser } = row;
+        user = safeUser;
+        req.sessionToken = rawToken;
+      }
+    } catch (err) {
+      console.error('[AMI auth context error]:', err);
     }
   }
 

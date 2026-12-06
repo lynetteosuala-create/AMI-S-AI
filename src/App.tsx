@@ -4,11 +4,15 @@ import {
   Briefcase,
   Check,
   Copy,
+  Download,
+  Eye,
   FileText,
   Flame,
   GraduationCap,
   Heart,
+  ImagePlus,
   Laugh,
+  Layers,
   Menu,
   Mic,
   Moon,
@@ -19,19 +23,23 @@ import {
   Radio,
   RefreshCw,
   Share2,
+  Smile,
   Sparkles,
   Square,
   Sun,
   Volume2,
   VolumeX,
+  Wand2,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import heroAiImg from './assets/images/amis-hero-ai.jpg';
+import heroAiImg from './assets/images/ami_colourful_hero_1796466503501.jpg';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AmiLogo } from './components/AmiLogo.tsx';
 import { BillingView } from './components/BillingView.tsx';
+import { EmojiPicker } from './components/EmojiPicker.tsx';
+import { ImageLightbox } from './components/ImageLightbox.tsx';
 import { LinkPreviewCard } from './components/LinkPreviewCard.tsx';
 import { MarkdownRenderer } from './components/MarkdownRenderer.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
@@ -40,8 +48,10 @@ import { ToolsStudio } from './components/ToolsStudio.tsx';
 import { VoiceConversationModal } from './components/VoiceConversationModal.tsx';
 import { VoiceRecorder } from './components/VoiceRecorder.tsx';
 import { apiJson, getSessionToken, getWorkspaceId, streamSse } from './lib/api.ts';
+import { bindGlobalButtonPopSounds, playInteractionSound, setSoundPreferences } from './lib/sounds.ts';
 import type {
   Conversation,
+  ImageAction,
   Message,
   Personality,
   PlatformStatus,
@@ -65,6 +75,8 @@ const DEFAULT_SETTINGS: UserSettings = {
   enterToSend: true,
   saveHistory: true,
   notificationsEnabled: true,
+  soundEnabled: true,
+  soundVolume: 0.45,
 };
 
 const FALLBACK_PERSONALITIES: Personality[] = [
@@ -170,60 +182,119 @@ function getPersonalityIcon(id: string) {
   }
 }
 
+function getPersonalityTheme(id: string) {
+  switch (id) {
+    case 'friendly':
+      return {
+        card: 'border-sky-200/90 bg-gradient-to-br from-sky-50/90 via-cyan-50/60 to-teal-50/80 hover:border-sky-300 dark:border-sky-800/70 dark:from-sky-950/40 dark:to-teal-950/30',
+        activeCard:
+          'border-sky-500 bg-gradient-to-br from-sky-100 via-cyan-50 to-teal-100/90 text-sky-900 dark:from-sky-900/60 dark:to-teal-900/50 dark:text-sky-100 shadow-sm ring-1 ring-sky-300/70',
+        iconIdle: 'bg-sky-100 text-sky-600 dark:bg-sky-900/50 dark:text-sky-300',
+        iconActive: 'bg-gradient-to-br from-sky-500 to-teal-400 text-white shadow-xs',
+        label: 'text-sky-700 dark:text-sky-300',
+      };
+    case 'funny':
+      return {
+        card: 'border-pink-200/90 bg-gradient-to-br from-pink-50/90 via-rose-50/60 to-fuchsia-50/70 hover:border-pink-300 dark:border-pink-800/70 dark:from-pink-950/40 dark:to-rose-950/30',
+        activeCard:
+          'border-pink-500 bg-gradient-to-br from-pink-100 via-rose-50 to-fuchsia-100/80 text-pink-900 dark:from-pink-900/60 dark:to-rose-900/50 dark:text-pink-100 shadow-sm ring-1 ring-pink-300/70',
+        iconIdle: 'bg-pink-100 text-pink-600 dark:bg-pink-900/50 dark:text-pink-300',
+        iconActive: 'bg-gradient-to-br from-pink-500 to-rose-400 text-white shadow-xs',
+        label: 'text-pink-700 dark:text-pink-300',
+      };
+    case 'savage':
+      return {
+        card: 'border-violet-200/90 bg-gradient-to-br from-violet-50/90 via-purple-50/60 to-pink-50/70 hover:border-violet-300 dark:border-violet-800/70 dark:from-violet-950/40 dark:to-fuchsia-950/30',
+        activeCard:
+          'border-violet-500 bg-gradient-to-br from-violet-100 via-purple-50 to-fuchsia-100/80 text-violet-950 dark:from-violet-900/60 dark:to-fuchsia-900/50 dark:text-violet-100 shadow-sm ring-1 ring-violet-300/70',
+        iconIdle: 'bg-violet-100 text-violet-600 dark:bg-violet-900/50 dark:text-violet-300',
+        iconActive: 'bg-gradient-to-br from-violet-600 to-pink-500 text-white shadow-xs',
+        label: 'text-violet-700 dark:text-violet-300',
+      };
+    case 'professional':
+      return {
+        card: 'border-teal-200/90 bg-gradient-to-br from-teal-50/90 via-cyan-50/60 to-sky-50/80 hover:border-teal-300 dark:border-teal-800/70 dark:from-teal-950/40 dark:to-sky-950/30',
+        activeCard:
+          'border-teal-500 bg-gradient-to-br from-teal-100 via-cyan-50 to-sky-100/90 text-teal-950 dark:from-teal-900/60 dark:to-sky-900/50 dark:text-teal-100 shadow-sm ring-1 ring-teal-300/70',
+        iconIdle: 'bg-teal-100 text-teal-600 dark:bg-teal-900/50 dark:text-teal-300',
+        iconActive: 'bg-gradient-to-br from-teal-500 to-sky-600 text-white shadow-xs',
+        label: 'text-teal-700 dark:text-teal-300',
+      };
+    case 'study':
+      return {
+        card: 'border-indigo-200/90 bg-gradient-to-br from-indigo-50/90 via-violet-50/60 to-sky-50/70 hover:border-indigo-300 dark:border-indigo-800/70 dark:from-indigo-950/40 dark:to-purple-950/30',
+        activeCard:
+          'border-indigo-500 bg-gradient-to-br from-indigo-100 via-violet-50 to-sky-100/80 text-indigo-950 dark:from-indigo-900/60 dark:to-purple-900/50 dark:text-indigo-100 shadow-sm ring-1 ring-indigo-300/70',
+        iconIdle: 'bg-indigo-100 text-indigo-600 dark:bg-indigo-900/50 dark:text-indigo-300',
+        iconActive: 'bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-xs',
+        label: 'text-indigo-700 dark:text-indigo-300',
+      };
+    default:
+      return {
+        card: 'border-sky-200/90 bg-gradient-to-br from-sky-50/80 via-violet-50/50 to-pink-50/80 hover:border-sky-300 dark:border-slate-800 dark:from-slate-900 dark:to-slate-900',
+        activeCard:
+          'border-sky-500 bg-gradient-to-br from-sky-100 via-violet-50 to-pink-100 text-sky-950 dark:from-sky-900/50 dark:to-violet-900/50 dark:text-white shadow-sm ring-1 ring-sky-300/70',
+        iconIdle: 'bg-sky-100 text-sky-600 dark:bg-slate-800 dark:text-sky-300',
+        iconActive: 'bg-gradient-to-br from-sky-500 via-violet-500 to-pink-500 text-white shadow-xs',
+        label: 'text-sky-700 dark:text-sky-300',
+      };
+  }
+}
+
 const SUGGESTIONS_BY_PERSONALITY: Record<string, string[]> = {
   friendly: [
-    'Help me plan a productive and joyful weekend routine',
+    'Create a beautiful picture of pink roses in a sunlit garden',
     'Explain how neural networks learn using a simple everyday analogy',
-    'Draft a warm welcome message for a new team member',
-    'Brainstorm 5 creative side-project ideas I can build this month',
+    'Generate a colorful luxury phone wallpaper with ocean waves and sunset light',
+    'Help me plan a productive and joyful weekend routine',
   ],
   savage: [
     'Roast my habit of opening 47 browser tabs and never closing them',
-    'Give me brutal honesty on why my New Year resolutions fail by February',
+    'Create a dramatic cartoon illustration of a coffee-addicted cat ruling an office',
     'Critique my excuse for procrastinating on my biggest goal today',
     'Tell me the harsh truth about chasing perfectionism',
   ],
   funny: [
+    'Create a funny cartoon illustration of a cat wearing sunglasses as a DJ',
     'Explain cryptocurrency like a confused medieval merchant',
-    'Write an overly dramatic apology note from a cat who knocked over a mug',
-    'Give me 5 absurdly funny excuses for being 5 minutes late to a Zoom call',
+    'Design a colorful birthday flyer with balloons and confetti',
     'Describe Monday mornings as a nature documentary',
   ],
   serious: [
     'Outline a 90-day strategic roadmap for launching a B2B software product',
     'Compare SQLite, PostgreSQL, and Redis for high-throughput read workloads',
-    'Summarize the key economic drivers behind global supply chain resilience',
+    'Generate a clean modern minimalist architectural exterior photo',
     'Create a strict risk-assessment checklist for production deployments',
   ],
   professional: [
     'Draft an executive summary for a quarterly product growth review',
+    'Design a clean minimalist logo concept for a modern wellness brand',
     'Write a diplomatic email declining a scope expansion without losing goodwill',
-    'Structure a stakeholder presentation for an AI adoption initiative',
     'Provide a framework for evaluating vendor SLAs and security compliance',
   ],
   creative: [
-    'Invent an original sci-fi short story set inside a floating library',
-    'Help me brainstorm 6 unique concepts for an interactive mobile app',
-    'Explain photosynthesis as a vivid poetic story for a biology assignment',
-    'Design a bold marketing campaign tagline and visual theme from scratch',
+    'Create a dreamy anime illustration of a starry floating library',
+    'Invent an original sci-fi short story set inside an underwater city',
+    'Generate a realistic sunset landscape over turquoise alpine mountains',
+    'Design a bold fashion runway outfit inspired by lavender and ocean glass',
   ],
   sarcastic: [
     'Congratulate me on scheduling another meeting that could have been an email',
-    'Explain why "we will fix it in post" always ends peacefully',
+    'Create an illustration of someone drowning in unread Slack notifications',
     'Give me an enthusiastic review of waiting on hold for customer support',
     'Translate corporate buzzwords like "synergize bandwidth" into plain English',
   ],
   study: [
     'Solve 3x + 7 = 22 step by step and explain each rule',
-    'Teach me cellular respiration with a clear diagram-style breakdown',
+    'Teach me cellular respiration with a clear breakdown',
     'Help me structure an argumentative English essay with strong thesis tips',
     'Quiz me with 3 practice multiple-choice questions on Newton’s laws',
   ],
   custom: [
     'Introduce yourself using the custom personality I configured',
+    'Create an artwork matching my custom personality vibe',
     'Help me solve a tricky problem in your custom communication style',
     'Write a short pitch following my exact tone instructions',
-    'Give me feedback on a creative idea in character',
   ],
 };
 
@@ -290,12 +361,16 @@ export default function App() {
   const [showRecorder, setShowRecorder] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
+  const [imageStatusText, setImageStatusText] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
 
-  // Message editing & audio playback
+  // Message editing, image actions & audio playback
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgText, setEditingMsgText] = useState('');
+  const [inlineEditAttId, setInlineEditAttId] = useState<string | null>(null);
+  const [inlineEditPrompt, setInlineEditPrompt] = useState('');
+  const [lightboxImage, setLightboxImage] = useState<UploadedAttachment | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [ttsStatus, setTtsStatus] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
@@ -309,6 +384,9 @@ export default function App() {
     tab: 'appearance' | 'personality' | 'voice' | 'chat' | 'privacy' | 'account';
   }>({ open: false, tab: 'appearance' });
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showSoundPopover, setShowSoundPopover] = useState(false);
+  const soundPopoverRef = useRef<HTMLDivElement | null>(null);
   const [shareModal, setShareModal] = useState<{ open: boolean; url: string; title: string }>({
     open: false,
     url: '',
@@ -372,6 +450,26 @@ export default function App() {
       setSidebarOpen(false);
     }
   }, []);
+
+  // Sync relaxing pop sound preferences and attach global soft button-click pop listener
+  useEffect(() => {
+    setSoundPreferences(settings.soundEnabled ?? true, settings.soundVolume ?? 0.45);
+  }, [settings.soundEnabled, settings.soundVolume]);
+
+  useEffect(() => {
+    return bindGlobalButtonPopSounds();
+  }, []);
+
+  useEffect(() => {
+    if (!showSoundPopover) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (soundPopoverRef.current && !soundPopoverRef.current.contains(e.target as Node)) {
+        setShowSoundPopover(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, [showSoundPopover]);
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -726,9 +824,12 @@ export default function App() {
     audioDurationSec?: number | null;
     editMessageId?: string | null;
     regenerateFromMessageId?: string | null;
+    imageAction?: ImageAction | null;
+    sourceAttachmentId?: string | null;
   }): Promise<string> => {
     setIsStreaming(true);
     setStreamingText('');
+    setImageStatusText(null);
     setChatError(null);
     setLastFailedSend(null);
 
@@ -736,6 +837,7 @@ export default function App() {
     abortControllerRef.current = controller;
     let resolvedConvId = payload.conversationId;
     let accumulatedReply = '';
+    let generatedAttachment: UploadedAttachment | null = null;
     const clientMsgId = payload.userMessageId || crypto.randomUUID();
     const sentPersonalityId = activePersonalityIdRef.current;
     const sentCustomPrompt = customPersonalityPromptRef.current;
@@ -756,6 +858,14 @@ export default function App() {
               resolvedConvId = ev.conversationId;
               activeConversationIdRef.current = ev.conversationId;
               setActiveConversationId(ev.conversationId);
+            } else if (ev.type === 'status' && typeof ev.message === 'string') {
+              setImageStatusText(ev.message);
+            } else if (ev.type === 'image' && ev.attachment) {
+              generatedAttachment = ev.attachment as UploadedAttachment;
+              if (typeof ev.caption === 'string') {
+                accumulatedReply = ev.caption;
+              }
+              setImageStatusText(null);
             } else if (ev.type === 'chunk' && typeof ev.text === 'string') {
               accumulatedReply += ev.text;
               if (settings.streamResponses) {
@@ -766,7 +876,8 @@ export default function App() {
             } else if (ev.type === 'error') {
               const errStr = String(ev.error || 'AI generation failed.');
               setChatError(errStr);
-              if (!payload.editMessageId && !payload.regenerateFromMessageId) {
+              setImageStatusText(null);
+              if (!payload.editMessageId && !payload.regenerateFromMessageId && !payload.imageAction) {
                 setLastFailedSend({
                   conversationId: resolvedConvId,
                   userMessageId: clientMsgId,
@@ -797,15 +908,15 @@ export default function App() {
             setActivePersonalityId(refreshed.conversation.personality_id);
           }
         } catch {
-          if (accumulatedReply.trim()) {
+          if (accumulatedReply.trim() || generatedAttachment) {
             setMessages((prev) => [
               ...prev,
               {
                 id: `local_ai_${Date.now()}`,
                 conversation_id: resolvedConvId,
                 role: 'assistant',
-                content: accumulatedReply,
-                attachments: [],
+                content: accumulatedReply || 'Here is your generated image.',
+                attachments: generatedAttachment ? [generatedAttachment] : [],
                 linkPreviews: [],
                 personality_id: sentPersonalityId,
                 created_at: new Date().toISOString(),
@@ -815,11 +926,14 @@ export default function App() {
         }
         loadConversations();
       }
+      if ((accumulatedReply.trim() || generatedAttachment) && !controller.signal.aborted) {
+        playInteractionSound('receive');
+      }
       return accumulatedReply;
     } catch (err) {
       if (!controller.signal.aborted) {
         setChatError(err instanceof Error ? err.message : 'Failed to communicate with AMI\'S AI.');
-        if (!payload.editMessageId && !payload.regenerateFromMessageId) {
+        if (!payload.editMessageId && !payload.regenerateFromMessageId && !payload.imageAction) {
           setLastFailedSend({
             conversationId: resolvedConvId,
             userMessageId: clientMsgId,
@@ -834,6 +948,7 @@ export default function App() {
     } finally {
       setIsStreaming(false);
       setStreamingText('');
+      setImageStatusText(null);
     }
   };
 
@@ -907,6 +1022,23 @@ export default function App() {
     } finally {
       sendingLockRef.current = false;
     }
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    const el = composerTextareaRef.current;
+    if (!el) {
+      setInput((prev) => `${prev}${emoji}`);
+      return;
+    }
+    const start = el.selectionStart ?? input.length;
+    const end = el.selectionEnd ?? input.length;
+    const nextValue = `${input.slice(0, start)}${emoji}${input.slice(end)}`;
+    setInput(nextValue);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const cursor = start + emoji.length;
+      el.setSelectionRange(cursor, cursor);
+    });
   };
 
   const handleSendAudioMessage = async ({
@@ -1060,9 +1192,104 @@ export default function App() {
     });
   };
 
+  const handleSaveImage = (att: UploadedAttachment) => {
+    const downloadUrl = `${att.url}${att.url.includes('?') ? '&' : '?'}download=1`;
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = att.originalName || 'amis-ai-image.png';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showToast('Saving image...');
+  };
+
+  const handleImageAction = async (
+    att: UploadedAttachment,
+    action: 'regenerate' | 'variation' | 'edit',
+    editInstruction?: string
+  ) => {
+    if (isStreaming || sendingLockRef.current) return;
+    let convId = activeConversationIdRef.current;
+    if (!convId) {
+      try {
+        convId = await createFreshConversation(
+          editInstruction || att.imagePrompt || 'Image Creation',
+          activePersonalityIdRef.current
+        );
+      } catch (err) {
+        setChatError(err instanceof Error ? err.message : 'Could not open conversation.');
+        return;
+      }
+    }
+
+    if (action === 'edit') {
+      const instruction = (editInstruction || '').trim();
+      if (!instruction) return;
+      if (containsUrl(instruction)) {
+        setChatError("Pasting or sending URLs is not allowed in AMI'S AI.");
+        return;
+      }
+      setInlineEditAttId(null);
+      setInlineEditPrompt('');
+      const userMessageId = crypto.randomUUID();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: userMessageId,
+          conversation_id: convId!,
+          role: 'user',
+          content: instruction,
+          attachments: [],
+          linkPreviews: [],
+          personality_id: activePersonalityIdRef.current,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      await executeChatStream({
+        conversationId: convId,
+        userMessageId,
+        message: instruction,
+        imageAction: 'edit',
+        sourceAttachmentId: att.id,
+      });
+      return;
+    }
+
+    if (action === 'variation') {
+      await executeChatStream({
+        conversationId: convId,
+        message: '',
+        imageAction: 'variation',
+        sourceAttachmentId: att.id,
+      });
+      return;
+    }
+
+    // Regenerate
+    await executeChatStream({
+      conversationId: convId,
+      message: att.imagePrompt || 'Create a high quality artwork',
+      imageAction: 'regenerate',
+      sourceAttachmentId: att.sourceAttachmentId || null,
+    });
+  };
+
+  const handleNewImagePrompt = () => {
+    setActiveView('chat');
+    setInChatSession(true);
+    setInlineEditAttId(null);
+    if (!input.trim()) {
+      setInput('Create a picture of ');
+    }
+    window.requestAnimationFrame(() => {
+      composerTextareaRef.current?.focus();
+    });
+  };
+
   const handleStopGeneration = () => {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
+    setImageStatusText(null);
   };
 
   const handleCopyMessage = async (id: string, text: string) => {
@@ -1097,7 +1324,8 @@ export default function App() {
           personalityId: msg.personality_id || activePersonalityIdRef.current,
         }),
       });
-      if (!res.ok) throw new Error('TTS unavailable');
+      const ttsContentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || !ttsContentType.includes('audio')) throw new Error('TTS unavailable');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       ttsAudioUrlRef.current = url;
@@ -1302,9 +1530,10 @@ export default function App() {
   ).filter((p): p is Personality => Boolean(p));
   const isHomepage =
     activeView === 'chat' && !inChatSession && messages.length === 0 && !isStreaming && !voiceModalOpen;
+  const activePersTheme = getPersonalityTheme(activePersonalityId);
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-[#F7F9FF] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100">
+    <div className="h-screen w-full flex overflow-hidden bg-gradient-to-br from-[#EAF5FF] via-[#F5EFFF] to-[#FFEBF4] dark:from-[#0B0F17] dark:via-[#0F1422] dark:to-[#0B0F17] text-slate-900 dark:text-slate-100">
       {/* Collapsible Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -1330,9 +1559,9 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
+      <div className="flex-1 flex flex-col min-w-0 h-full relative">
         {/* Top Bar (3-zone clean contract) */}
-        <header className="h-14 border-b border-blue-100/80 dark:border-slate-800 bg-white/90 dark:bg-[#0F141F]/90 backdrop-blur-xs px-4 flex items-center justify-between gap-8 shrink-0">
+        <header className="h-14 border-b border-sky-200/70 dark:border-slate-800 bg-white/85 dark:bg-[#0F141F]/90 backdrop-blur-md px-4 flex items-center justify-between gap-8 shrink-0">
           {/* Zone 1: Menu toggle + Title */}
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -1416,8 +1645,72 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Theme + 1 contextual action */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Sound + Theme + 1 contextual action */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="relative" ref={soundPopoverRef}>
+              <button
+                type="button"
+                onClick={() => setShowSoundPopover((v) => !v)}
+                title={settings.soundEnabled ? 'Interaction sounds on (adjust volume or mute)' : 'Interaction sounds muted'}
+                className={`p-2 rounded-lg transition-colors ${
+                  settings.soundEnabled
+                    ? 'text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800'
+                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {settings.soundEnabled && settings.soundVolume > 0 ? (
+                  <Volume2 className="w-4 h-4" />
+                ) : (
+                  <VolumeX className="w-4 h-4" />
+                )}
+              </button>
+              {showSoundPopover && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl border border-sky-200/90 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-[0_16px_40px_rgba(99,102,241,0.18)] p-3.5 space-y-3 z-50">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Relaxing Pop Sounds
+                    </span>
+                    <button
+                      type="button"
+                      data-sound="none"
+                      onClick={() => {
+                        const next = !settings.soundEnabled;
+                        setSoundPreferences(next, settings.soundVolume);
+                        handleUpdateSettings({ soundEnabled: next });
+                        if (next) playInteractionSound('pop', true);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                        settings.soundEnabled
+                          ? 'bg-gradient-to-r from-sky-500 to-teal-500 text-white'
+                          : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {settings.soundEnabled ? 'Sound On' : 'Muted'}
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>Volume</span>
+                      <span className="font-mono tabular-nums">{Math.round((settings.soundVolume ?? 0.45) * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={settings.soundVolume ?? 0.45}
+                      onChange={(e) => {
+                        const vol = Number(e.target.value);
+                        const nextEnabled = vol > 0 ? true : settings.soundEnabled;
+                        setSoundPreferences(nextEnabled, vol);
+                        handleUpdateSettings({ soundVolume: vol, soundEnabled: nextEnabled });
+                      }}
+                      className="w-full accent-sky-500"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -1484,30 +1777,34 @@ export default function App() {
         {activeView === 'chat' && (
           <div className="flex-1 flex flex-col min-h-0">
             {isHomepage ? (
-              /* Simplified, Bright, Airy Homepage */
-              <div className="flex-1 overflow-y-auto">
-                <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-7">
-                  {/* Soft Light-Blue & Lavender Hero */}
+              /* Vibrant, Airy, Colourful Homepage */
+              <div className="flex-1 overflow-y-auto relative">
+                <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+                  {/* Colourful Multi-Hue Gradient Hero */}
                   <motion.section
-                    initial={{ opacity: 0, y: 8 }}
+                    initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.25, ease: 'easeOut' }}
-                    className="rounded-3xl overflow-hidden border border-blue-100 dark:border-indigo-500/20 bg-gradient-to-br from-white via-[#EFF6FF] to-[#F3EEFF] dark:from-[#121829] dark:via-[#161B33] dark:to-[#1B1636] shadow-[0_10px_35px_rgb(59,130,246,0.06)]"
+                    className="relative rounded-3xl overflow-hidden border border-sky-200/80 dark:border-indigo-500/25 bg-gradient-to-br from-[#DCF2FF] via-[#F2EBFF] to-[#FFE6F2] dark:from-[#121B2E] dark:via-[#171B36] dark:to-[#221633] shadow-[0_14px_40px_rgba(56,189,248,0.14)]"
                   >
-                    <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-4 p-6 sm:p-8">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-5 p-6 sm:p-8 relative z-10">
                       <div className="lg:col-span-7 space-y-4">
                         <AmiLogo size="md" />
                         <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
-                          Your AI. Your Conversations. Your World.
+                          Your AI. Your{' '}
+                          <span className="bg-gradient-to-r from-sky-600 via-teal-500 to-pink-500 bg-clip-text text-transparent">
+                            Conversations
+                          </span>
+                          . Your World.
                         </h1>
-                        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-md">
-                          Friendly help, smart study guidance, and lively conversations tailored to your style.
+                        <p className="text-sm sm:text-base text-slate-700 dark:text-slate-300 leading-relaxed max-w-md">
+                          Smart answers, step-by-step study help, real AI image creation, and live voice conversations in one vibrant workspace.
                         </p>
                         <div className="pt-1">
                           <button
                             type="button"
                             onClick={handleStartChatting}
-                            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-violet-500 hover:from-blue-700 hover:to-violet-600 text-white text-sm font-semibold tracking-wide transition-all shadow-sm"
+                            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-sky-500 via-teal-500 to-violet-600 hover:from-sky-600 hover:via-teal-600 hover:to-violet-700 text-white text-sm font-semibold tracking-wide transition-all shadow-md hover:-translate-y-0.5"
                           >
                             <span>START CHATTING</span>
                             <ArrowUp className="w-4 h-4 rotate-90" />
@@ -1516,11 +1813,11 @@ export default function App() {
                       </div>
 
                       <div className="lg:col-span-5">
-                        <div className="relative h-48 sm:h-56 lg:h-60 rounded-2xl overflow-hidden border border-blue-100/90 dark:border-indigo-500/20 bg-gradient-to-br from-blue-50 to-violet-50 dark:from-slate-800 dark:to-indigo-950">
+                        <div className="relative h-52 sm:h-56 lg:h-64 rounded-2xl overflow-hidden border border-white/80 dark:border-indigo-500/25 bg-gradient-to-br from-sky-100 via-lavender-100 to-pink-100 dark:from-slate-800 dark:to-indigo-950 shadow-md">
                           {!heroImgFailed ? (
                             <img
                               src={heroAiImg}
-                              alt="AMI'S AI visual centerpiece"
+                              alt="AMI'S AI luminous visual artwork"
                               loading="eager"
                               decoding="async"
                               referrerPolicy="no-referrer"
@@ -1528,17 +1825,80 @@ export default function App() {
                               className="w-full h-full object-cover object-center"
                             />
                           ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <Sparkles className="w-10 h-10 text-blue-500 opacity-75" />
+                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-tr from-sky-200 via-violet-200 to-pink-200">
+                              <Sparkles className="w-10 h-10 text-sky-600 opacity-85" />
                             </div>
                           )}
-                          <div className="absolute inset-0 bg-gradient-to-tr from-blue-600/10 via-transparent to-violet-500/10 pointer-events-none" />
                         </div>
                       </div>
                     </div>
                   </motion.section>
 
-                  {/* Neat 5-Personality Selector */}
+                  {/* Quick Colourful Capability Strip (Interactive, No Clutter) */}
+                  <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleStartChatting();
+                        setInput('Explain ');
+                      }}
+                      className="p-3.5 rounded-2xl border border-sky-200/80 dark:border-sky-800/60 bg-gradient-to-br from-white via-[#F0F9FF] to-[#E6FCFA] dark:from-slate-900 dark:to-slate-900 text-left hover:-translate-y-0.5 transition-all shadow-xs"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className="p-2 rounded-xl bg-gradient-to-br from-sky-500 to-teal-400 text-white shrink-0">
+                          <Sparkles className="w-4 h-4" />
+                        </span>
+                        <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                          Smart Chat &amp; Study
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                        Clear explanations, homework help, and context-aware follow-ups.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleNewImagePrompt}
+                      className="p-3.5 rounded-2xl border border-pink-200/80 dark:border-pink-800/60 bg-gradient-to-br from-white via-[#FFF2F8] to-[#F6EEFF] dark:from-slate-900 dark:to-slate-900 text-left hover:-translate-y-0.5 transition-all shadow-xs"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className="p-2 rounded-xl bg-gradient-to-br from-pink-500 to-violet-500 text-white shrink-0">
+                          <ImagePlus className="w-4 h-4" />
+                        </span>
+                        <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                          Create Images in Chat
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                        Ask naturally for art, anime, flyers, roses, or wallpapers right inside chat.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('chat');
+                        setInChatSession(true);
+                        setVoiceModalOpen(true);
+                      }}
+                      className="p-3.5 rounded-2xl border border-teal-200/80 dark:border-teal-800/60 bg-gradient-to-br from-white via-[#EEFCFA] to-[#EFF5FF] dark:from-slate-900 dark:to-slate-900 text-left hover:-translate-y-0.5 transition-all shadow-xs"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className="p-2 rounded-xl bg-gradient-to-br from-teal-500 to-sky-500 text-white shrink-0">
+                          <Radio className="w-4 h-4" />
+                        </span>
+                        <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                          Speak &amp; Listen Live
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                        Talk naturally with AMI&apos;S AI while keeping your full chat visible.
+                      </p>
+                    </button>
+                  </section>
+
+                  {/* Distinctive 5-Personality Selector */}
                   <section className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <h2 className="font-display text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -1549,7 +1909,7 @@ export default function App() {
                         aria-label="All AI Personalities"
                         value={activePersonalityId}
                         onChange={(e) => handlePersonalitySelect(e.target.value)}
-                        className="px-3 py-1.5 rounded-xl border border-blue-100 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200"
+                        className="px-3 py-1.5 rounded-xl border border-sky-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 shadow-2xs"
                       >
                         {personalities.map((p) => (
                           <option key={p.id} value={p.id}>
@@ -1562,30 +1922,27 @@ export default function App() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                       {featuredPersonalities.map((p) => {
                         const selected = p.id === activePersonalityId;
+                        const pTheme = getPersonalityTheme(p.id);
                         return (
                           <button
                             key={p.id}
                             type="button"
                             onClick={() => handlePersonalitySelect(p.id)}
                             className={`p-3.5 rounded-2xl border text-left transition-all ${
-                              selected
-                                ? 'border-blue-500 bg-gradient-to-br from-blue-50 to-violet-50/80 dark:from-blue-950/50 dark:to-violet-950/40 text-blue-700 dark:text-blue-200 shadow-xs'
-                                : 'border-blue-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-200 dark:hover:border-slate-700'
+                              selected ? pTheme.activeCard : pTheme.card
                             }`}
                           >
                             <div className="flex items-center gap-2">
                               <span
                                 className={`p-1.5 rounded-lg shrink-0 ${
-                                  selected
-                                    ? 'bg-blue-600 text-white'
-                                    : 'bg-blue-50 dark:bg-slate-800 text-blue-600 dark:text-blue-400'
+                                  selected ? pTheme.iconActive : pTheme.iconIdle
                                 }`}
                               >
                                 {getPersonalityIcon(p.id)}
                               </span>
                               <span className="text-xs font-semibold truncate">{p.name}</span>
                             </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-2 leading-relaxed">
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 mt-2 leading-relaxed">
                               {p.tagline}
                             </p>
                           </button>
@@ -1594,7 +1951,7 @@ export default function App() {
                     </div>
 
                     {(activePersonalityId === 'custom' || showCustomEditor) && (
-                      <div className="p-3.5 rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 space-y-2">
+                      <div className="p-3.5 rounded-2xl border border-violet-200 dark:border-blue-900/60 bg-white/95 dark:bg-slate-900 space-y-2">
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                           Describe your Custom AI Personality
                         </label>
@@ -1617,7 +1974,7 @@ export default function App() {
                             }
                           }}
                           placeholder="e.g., Speak like a sharp tech founder who uses punchy metaphors..."
-                          className="w-full px-3 py-2 rounded-lg border border-blue-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                          className="w-full px-3 py-2 rounded-lg border border-sky-200 dark:border-slate-700 bg-sky-50/40 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
                     )}
@@ -1625,24 +1982,24 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              /* Clean Active Chat Interface */
+              /* Colourful Active Chat Interface */
               <>
                 {/* Active Personality Bar */}
-                <div className="border-b border-blue-100/80 dark:border-slate-800 bg-white/85 dark:bg-[#0F141F]/80 px-4 sm:px-6 py-2.5 shrink-0">
+                <div className="border-b border-sky-200/70 dark:border-slate-800 bg-gradient-to-r from-white/90 via-[#F2F8FF]/90 to-[#FFF2F8]/90 dark:from-[#0F141F]/90 dark:via-[#121829]/90 dark:to-[#0F141F]/90 px-4 sm:px-6 py-2.5 shrink-0">
                   <div className="max-w-3xl mx-auto space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shrink-0">
+                        <span className={`p-1.5 rounded-lg shrink-0 ${activePersTheme.iconActive}`}>
                           {getPersonalityIcon(activePersonality.id)}
                         </span>
-                        <label htmlFor="active-personality-select" className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                        <label htmlFor="active-personality-select" className="text-xs text-slate-600 dark:text-slate-400 shrink-0 font-medium">
                           Personality:
                         </label>
                         <select
                           id="active-personality-select"
                           value={activePersonalityId}
                           onChange={(e) => handlePersonalitySelect(e.target.value)}
-                          className="px-2.5 py-1 rounded-lg border border-blue-100 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
+                          className="px-2.5 py-1 rounded-lg border border-sky-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
                         >
                           {personalities.map((p) => (
                             <option key={p.id} value={p.id}>
@@ -1651,18 +2008,28 @@ export default function App() {
                           ))}
                         </select>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleNewChat}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New Chat</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleNewImagePrompt}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-pink-600 dark:text-pink-300 bg-pink-50/90 dark:bg-pink-950/40 hover:bg-pink-100 dark:hover:bg-pink-900/50 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Create Image</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleNewChat}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-sky-100/70 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New Chat</span>
+                        </button>
+                      </div>
                     </div>
 
                     {(activePersonalityId === 'custom' || showCustomEditor) && (
-                      <div className="p-2.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 space-y-1.5">
+                      <div className="p-2.5 rounded-xl border border-violet-200 dark:border-blue-900/60 bg-white dark:bg-slate-900 space-y-1.5">
                         <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                           Custom Personality Instructions
                         </label>
@@ -1685,7 +2052,7 @@ export default function App() {
                             }
                           }}
                           placeholder="Describe the tone, persona, or style you want AMI'S AI to adopt..."
-                          className="w-full px-3 py-1.5 rounded-lg border border-blue-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                          className="w-full px-3 py-1.5 rounded-lg border border-sky-200 dark:border-slate-700 bg-sky-50/40 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
                         />
                       </div>
                     )}
@@ -1696,8 +2063,8 @@ export default function App() {
                 <div className="flex-1 overflow-y-auto">
                   {messages.length === 0 && !isStreaming ? (
                     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10 space-y-6">
-                      <div className="text-center space-y-2 max-w-xl mx-auto">
-                        <div className="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-50 to-violet-100 dark:from-blue-950/60 dark:to-violet-950/60 text-blue-600 dark:text-blue-400 mx-auto">
+                      <div className="text-center space-y-2.5 max-w-xl mx-auto p-6 rounded-3xl border border-sky-200/70 dark:border-slate-800 bg-gradient-to-br from-white/90 via-[#F2F8FF]/90 to-[#FFF1F8]/90 dark:from-slate-900/80 dark:to-slate-900 shadow-xs">
+                        <div className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl mx-auto ${activePersTheme.iconActive}`}>
                           {getPersonalityIcon(activePersonality.id)}
                         </div>
                         <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
@@ -1707,15 +2074,19 @@ export default function App() {
                           {getPersonalityGreeting(activePersonalityId, customPersonalityPrompt)}
                         </p>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {currentSuggestions.map((prompt, idx) => (
                           <button
                             key={idx}
                             type="button"
                             onClick={() => handleSendMessage(prompt)}
-                            className="p-3.5 rounded-xl border border-blue-100 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-300 dark:hover:border-blue-700 text-left transition-colors group shadow-2xs"
+                            className={`p-3.5 rounded-2xl border text-left transition-all group shadow-2xs hover:-translate-y-0.5 ${
+                              idx % 2 === 0
+                                ? 'border-sky-200/80 dark:border-slate-800 bg-gradient-to-br from-white to-sky-50/70 dark:from-slate-900 dark:to-slate-900 hover:border-sky-400'
+                                : 'border-pink-200/80 dark:border-slate-800 bg-gradient-to-br from-white to-pink-50/70 dark:from-slate-900 dark:to-slate-900 hover:border-pink-400'
+                            }`}
                           >
-                            <p className="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                            <p className="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 group-hover:text-sky-700 dark:group-hover:text-sky-300 transition-colors">
                               {prompt}
                             </p>
                           </button>
@@ -1729,27 +2100,138 @@ export default function App() {
                   {messages.map((msg) => {
                     const isUser = msg.role === 'user';
                     const isEditing = editingMsgId === msg.id;
+                    const msgPersTheme = getPersonalityTheme(msg.personality_id || activePersonalityId);
+                    const msgPersObj = personalities.find((p) => p.id === msg.personality_id);
 
                     return (
                       <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
                         <div
                           className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3.5 ${
                             isUser
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100'
+                              ? 'bg-gradient-to-r from-sky-500 via-blue-600 to-violet-600 text-white shadow-sm'
+                              : 'bg-white/95 dark:bg-slate-900 border border-sky-200/75 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_6px_24px_rgba(56,189,248,0.08)]'
                           }`}
                         >
-                          {/* Attachments */}
+                          {!isUser && (
+                            <div className="flex items-center gap-1.5 mb-2">
+                              <span className={`p-1 rounded-md ${msgPersTheme.iconActive}`}>
+                                {getPersonalityIcon(msg.personality_id || activePersonalityId)}
+                              </span>
+                              <span className={`text-[11px] font-semibold ${msgPersTheme.label}`}>
+                                {msgPersObj?.name || "AMI'S AI"}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Attachments & Generated Images */}
                           {msg.attachments && msg.attachments.length > 0 && (
-                            <div className="space-y-2 mb-2.5">
+                            <div className="space-y-3 mb-2.5">
                               {msg.attachments.map((att) => (
                                 <div key={att.id}>
                                   {att.kind === 'image' ? (
-                                    <img
-                                      src={att.url}
-                                      alt={att.originalName}
-                                      className="max-h-64 rounded-xl border border-black/10 object-contain bg-black/5"
-                                    />
+                                    <div className="space-y-2.5">
+                                      <div className="relative group/img rounded-2xl overflow-hidden border border-sky-200/70 dark:border-slate-700 bg-gradient-to-br from-sky-50 via-violet-50 to-pink-50 dark:from-slate-800 dark:to-slate-900">
+                                        <img
+                                          src={att.url}
+                                          alt={att.imagePrompt || att.originalName}
+                                          referrerPolicy="no-referrer"
+                                          onClick={() => setLightboxImage(att)}
+                                          className="max-h-80 w-auto rounded-2xl object-contain cursor-zoom-in mx-auto"
+                                        />
+                                      </div>
+
+                                      {/* Image Controls (View, Save, Regenerate, Variations, Edit, New Image) */}
+                                      {!isUser && (
+                                        <div className="space-y-2">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => setLightboxImage(att)}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-200 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0"
+                                            >
+                                              <Eye className="w-3 h-3" />
+                                              <span>View</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleSaveImage(att)}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/50 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-200 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0"
+                                            >
+                                              <Download className="w-3 h-3" />
+                                              <span>Save</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isStreaming}
+                                              onClick={() => handleImageAction(att, 'regenerate')}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/50 dark:hover:bg-violet-900/60 text-violet-700 dark:text-violet-200 text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                                            >
+                                              <RefreshCw className="w-3 h-3" />
+                                              <span>Regenerate</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isStreaming}
+                                              onClick={() => handleImageAction(att, 'variation')}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-pink-50 hover:bg-pink-100 dark:bg-pink-950/50 dark:hover:bg-pink-900/60 text-pink-700 dark:text-pink-200 text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                                            >
+                                              <Layers className="w-3 h-3" />
+                                              <span>Variations</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isStreaming}
+                                              onClick={() => {
+                                                if (inlineEditAttId === att.id) {
+                                                  setInlineEditAttId(null);
+                                                } else {
+                                                  setInlineEditAttId(att.id);
+                                                  setInlineEditPrompt('');
+                                                }
+                                              }}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 text-[11px] font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                                            >
+                                              <Wand2 className="w-3 h-3" />
+                                              <span>Edit</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={handleNewImagePrompt}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0"
+                                            >
+                                              <ImagePlus className="w-3 h-3" />
+                                              <span>New Image</span>
+                                            </button>
+                                          </div>
+
+                                          {inlineEditAttId === att.id && (
+                                            <form
+                                              onSubmit={(e) => {
+                                                e.preventDefault();
+                                                handleImageAction(att, 'edit', inlineEditPrompt);
+                                              }}
+                                              className="flex items-center gap-2 pt-1"
+                                            >
+                                              <input
+                                                type="text"
+                                                autoFocus
+                                                value={inlineEditPrompt}
+                                                onChange={(e) => setInlineEditPrompt(e.target.value)}
+                                                placeholder="Describe changes (e.g., add golden butterflies, make sunset glow)..."
+                                                className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-sky-200 dark:border-slate-700 bg-sky-50/50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+                                              />
+                                              <button
+                                                type="submit"
+                                                disabled={!inlineEditPrompt.trim() || isStreaming}
+                                                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-violet-500 text-white text-xs font-medium disabled:opacity-40 whitespace-nowrap shrink-0"
+                                              >
+                                                Apply Edit
+                                              </button>
+                                            </form>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
                                   ) : att.kind === 'audio' ? (
                                     <div className="p-2.5 rounded-xl bg-black/10 dark:bg-white/10 space-y-1">
                                       <p className="text-[11px] font-medium opacity-90">
@@ -1926,15 +2408,25 @@ export default function App() {
                     );
                   })}
 
-                  {/* Streaming Assistant Message */}
+                  {/* Streaming Assistant Message / Image Generation Progress */}
                   {isStreaming && (
                     <div className="flex flex-col items-start">
-                      <div className="max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        {streamingText ? (
+                      <div className="max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3.5 bg-white/95 dark:bg-slate-900 border border-sky-200/80 dark:border-slate-800 shadow-[0_6px_24px_rgba(56,189,248,0.08)]">
+                        {imageStatusText ? (
+                          <div className="space-y-3 min-w-[240px] sm:min-w-[300px]">
+                            <div className="flex items-center gap-2 text-sm font-medium text-sky-700 dark:text-sky-300">
+                              <Sparkles className="w-4 h-4 animate-spin text-pink-500" />
+                              <span>{imageStatusText}</span>
+                            </div>
+                            <div className="h-44 w-full rounded-2xl bg-gradient-to-br from-sky-100 via-violet-100 to-pink-100 dark:from-slate-800 dark:via-indigo-950 dark:to-slate-800 animate-pulse flex items-center justify-center border border-sky-200/60 dark:border-slate-700">
+                              <ImagePlus className="w-8 h-8 text-sky-500/60" />
+                            </div>
+                          </div>
+                        ) : streamingText ? (
                           <MarkdownRenderer content={streamingText} />
                         ) : (
                           <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-                            <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
+                            <RefreshCw className="w-4 h-4 animate-spin text-sky-500" />
                             <span>{activePersonality.name} is thinking...</span>
                           </div>
                         )}
@@ -1996,7 +2488,7 @@ export default function App() {
             />
 
             {/* Bottom Composer (cleanly anchored at bottom on Homepage and Chat Screen) */}
-            <div className="border-t border-blue-100/80 dark:border-slate-800 bg-white/95 dark:bg-[#0F141F]/95 px-4 py-3 shrink-0">
+            <div className="border-t border-sky-200/70 dark:border-slate-800 bg-white/90 dark:bg-[#0F141F]/95 backdrop-blur-md px-4 py-3 shrink-0">
               <div className="max-w-3xl mx-auto space-y-2.5">
                 {/* Pending Attachments */}
                 {attachments.length > 0 && (
@@ -2004,12 +2496,12 @@ export default function App() {
                     {attachments.map((att) => (
                       <div
                         key={att.id}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                        className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-sky-200 dark:border-slate-700 bg-sky-50/60 dark:bg-slate-800 text-xs"
                       >
                         {att.kind === 'image' ? (
                           <img src={att.url} alt={att.originalName} className="w-6 h-6 rounded object-cover" />
                         ) : (
-                          <FileText className="w-4 h-4 text-blue-600" />
+                          <FileText className="w-4 h-4 text-sky-600" />
                         )}
                         <span className="max-w-[160px] truncate font-medium text-slate-800 dark:text-slate-200">
                           {att.originalName}
@@ -2033,10 +2525,19 @@ export default function App() {
                     onCancel={() => setShowRecorder(false)}
                   />
                 ) : (
-                  <div className="rounded-2xl border border-blue-100 dark:border-slate-700 bg-[#F8FAFF] dark:bg-slate-900 p-2 focus-within:ring-2 focus-within:ring-blue-500/25 transition-shadow shadow-2xs">
+                  <div className="relative rounded-2xl border border-sky-200/90 dark:border-slate-700 bg-gradient-to-r from-[#F6FBFF] via-white to-[#FFF7FB] dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 p-2 focus-within:ring-2 focus-within:ring-sky-400/35 transition-shadow shadow-xs">
+                    {showEmojiPicker && (
+                      <div className="absolute bottom-full left-0 mb-2 z-40">
+                        <EmojiPicker
+                          isOpen={showEmojiPicker}
+                          onClose={() => setShowEmojiPicker(false)}
+                          onSelect={handleInsertEmoji}
+                        />
+                      </div>
+                    )}
                     <textarea
                       ref={composerTextareaRef}
-                      rows={messages.length === 0 ? 2 : 2}
+                      rows={2}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onPaste={(e) => {
@@ -2052,10 +2553,11 @@ export default function App() {
                       onKeyDown={(e) => {
                         if (settings.enterToSend && e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
+                          setShowEmojiPicker(false);
                           handleSendMessage();
                         }
                       }}
-                      placeholder={`Message ${activePersonality.name}...`}
+                      placeholder={`Message ${activePersonality.name} or ask to create an image...`}
                       className="w-full px-3 py-1.5 bg-transparent text-sm sm:text-[15px] text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none resize-none max-h-48"
                     />
                     <div className="flex items-center justify-between gap-2 pt-1.5 px-1">
@@ -2073,26 +2575,43 @@ export default function App() {
                           onClick={() => fileInputRef.current?.click()}
                           disabled={uploadingFile}
                           title="Attach files or images"
-                          className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
+                          className="p-2 rounded-xl text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 transition-colors"
                         >
                           <Plus className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          data-emoji-toggle="true"
+                          data-sound="emoji"
+                          onClick={() => setShowEmojiPicker((v) => !v)}
+                          title="Insert emoji"
+                          className={`p-2 rounded-xl transition-colors ${
+                            showEmojiPicker
+                              ? 'bg-gradient-to-r from-pink-100 to-violet-100 text-pink-600 dark:bg-pink-950/50 dark:text-pink-300'
+                              : 'text-violet-600 dark:text-violet-400 hover:bg-violet-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Smile className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => {
                             setActiveView('chat');
                             setInChatSession(true);
+                            setShowEmojiPicker(false);
                             setShowRecorder(true);
                           }}
                           title="Record voice message"
-                          className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors"
+                          className="p-2 rounded-xl text-pink-600 dark:text-pink-400 hover:bg-pink-50 dark:hover:bg-slate-800 transition-colors"
                         >
                           <Mic className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
+                          data-sound="voice"
                           onClick={() => {
                             setActiveView('chat');
+                            setShowEmojiPicker(false);
                             setVoiceModalOpen((v) => {
                               const next = !v;
                               if (next) setInChatSession(true);
@@ -2100,10 +2619,10 @@ export default function App() {
                             });
                           }}
                           title="Toggle live voice conversation"
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
                             voiceModalOpen
-                              ? 'bg-blue-600 text-white shadow-xs'
-                              : 'text-blue-600 dark:text-blue-400 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/50'
+                              ? 'bg-gradient-to-r from-teal-500 to-sky-500 text-white shadow-xs'
+                              : 'text-teal-700 dark:text-teal-300 bg-gradient-to-r from-teal-50 via-sky-50 to-violet-50 dark:bg-blue-950/30 hover:from-teal-100 hover:to-violet-100'
                           }`}
                         >
                           <Radio className="w-3.5 h-3.5" />
@@ -2128,10 +2647,14 @@ export default function App() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleSendMessage()}
+                            data-sound="send"
+                            onClick={() => {
+                              setShowEmojiPicker(false);
+                              handleSendMessage();
+                            }}
                             disabled={(!input.trim() && attachments.length === 0) || uploadingFile}
                             title="Send message"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-violet-500 hover:from-blue-700 hover:to-violet-600 text-white text-xs font-medium transition-all disabled:opacity-40 whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 hover:from-sky-600 hover:via-violet-600 hover:to-pink-600 text-white text-xs font-semibold transition-all disabled:opacity-40 whitespace-nowrap shrink-0 shadow-xs"
                           >
                             <ArrowUp className="w-4 h-4" />
                             <span className="hidden sm:inline">Send</span>
@@ -2209,9 +2732,22 @@ export default function App() {
         </div>
       )}
 
+      {/* Image Lightbox Modal */}
+      <ImageLightbox
+        image={lightboxImage}
+        onClose={() => setLightboxImage(null)}
+        onSave={handleSaveImage}
+        onRegenerate={(att) => handleImageAction(att, 'regenerate')}
+        onVariation={(att) => handleImageAction(att, 'variation')}
+        onStartEdit={(att) => {
+          setInlineEditAttId(att.id);
+          setInlineEditPrompt('');
+        }}
+      />
+
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 to-violet-600 text-white text-xs font-medium shadow-lg">
           {toast}
         </div>
       )}

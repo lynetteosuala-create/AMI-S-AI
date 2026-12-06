@@ -67,9 +67,13 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const cancelledRef = useRef(false);
+  const speakingRunIdRef = useRef(0);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      cancelledRef.current = false;
+      void beginListening();
+    } else {
       stopEverything();
     }
     return () => stopEverything();
@@ -77,6 +81,7 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
   }, [isOpen]);
 
   const stopAudioPlayback = () => {
+    speakingRunIdRef.current += 1;
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current.src = '';
@@ -335,12 +340,12 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
 
   const speakReply = async (text: string) => {
     if (cancelledRef.current) return;
+    const runId = ++speakingRunIdRef.current;
     setPhase('speaking');
     phaseRef.current = 'speaking';
 
     const finishSpeaking = () => {
-      if (cancelledRef.current) {
-        setPhase('idle');
+      if (cancelledRef.current || speakingRunIdRef.current !== runId) {
         return;
       }
       if (phaseRef.current === 'speaking' && !mutedRef.current && !manualFallbackRef.current) {
@@ -375,10 +380,11 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
         }),
       });
 
-      if (!res.ok) throw new Error('TTS request failed');
+      const ttsContentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || !ttsContentType.includes('audio')) throw new Error('TTS request failed');
 
       const wavBlob = await res.blob();
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || speakingRunIdRef.current !== runId) return;
 
       const url = URL.createObjectURL(wavBlob);
       audioUrlRef.current = url;
@@ -393,10 +399,12 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
         audio.play().catch(() => resolve());
       });
 
+      if (speakingRunIdRef.current !== runId) return;
       stopAudioPlayback();
+      speakingRunIdRef.current = runId;
       finishSpeaking();
     } catch {
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || speakingRunIdRef.current !== runId) return;
       if ('speechSynthesis' in window) {
         const utter = new SpeechSynthesisUtterance(text.replace(/[*_`#]/g, ''));
         utter.rate = settingsRef.current.voiceSpeed;
@@ -423,12 +431,19 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
     if (audioElRef.current) {
       audioElRef.current.volume = next ? 0 : settingsRef.current.voiceVolume;
     }
+    if (!next && phaseRef.current === 'listening' && !manualFallbackRef.current) {
+      try {
+        recognitionRef.current?.start();
+      } catch {
+        // Ignore if already active
+      }
+    }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="border-t border-blue-100 dark:border-blue-900/60 bg-gradient-to-r from-[#EFF6FF] via-white to-[#F5F3FF] dark:from-[#10182B] dark:via-[#12192D] dark:to-[#0F141F] px-4 py-3 shrink-0">
+    <div className="border-t border-sky-200/80 dark:border-blue-900/60 bg-gradient-to-r from-[#E6F6FF] via-[#F4EEFF] to-[#FFEAF4] dark:from-[#10182B] dark:via-[#141A30] dark:to-[#181326] px-4 py-3 shrink-0">
       <div className="max-w-3xl mx-auto space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Status Orb + Phase Indicator */}
@@ -436,12 +451,12 @@ export const VoiceConversationModal: React.FC<VoiceConversationModalProps> = ({
             <div
               className={`w-10 h-10 rounded-full flex items-center justify-center transition-transform duration-150 text-white shadow-sm shrink-0 ${
                 phase === 'speaking'
-                  ? 'bg-emerald-600'
+                  ? 'bg-gradient-to-tr from-teal-500 to-sky-500'
                   : phase === 'listening'
-                    ? 'bg-blue-600'
+                    ? 'bg-gradient-to-tr from-sky-500 to-violet-500'
                     : phase === 'thinking'
-                      ? 'bg-indigo-600 animate-pulse'
-                      : 'bg-slate-700'
+                      ? 'bg-gradient-to-tr from-violet-500 to-pink-500 animate-pulse'
+                      : 'bg-gradient-to-tr from-sky-500 to-teal-500'
               }`}
               style={{
                 transform: phase === 'listening' ? `scale(${1 + micLevel * 0.25})` : 'scale(1)',

@@ -2,23 +2,108 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 
-export const DATA_DIR =
-  process.env.AMI_DATA_DIR ||
-  (process.env.VERCEL ? path.join('/tmp', 'amis-ai-data') : path.resolve(process.cwd(), 'data'));
+function resolveWritableDataDir(): string {
+  const preferred =
+    process.env.AMI_DATA_DIR ||
+    (process.env.VERCEL ? path.join('/tmp', 'amis-ai-data') : path.resolve(process.cwd(), 'data'));
+  const fallback = path.join('/tmp', 'amis-ai-data');
+
+  for (const dir of [preferred, fallback]) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const probe = path.join(dir, `.write_probe_${process.pid}`);
+      fs.writeFileSync(probe, 'ok');
+      fs.unlinkSync(probe);
+      return dir;
+    } catch {
+      // Try fallback directory if primary is not writable
+    }
+  }
+  return fallback;
+}
+
+export const DATA_DIR = resolveWritableDataDir();
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
 const dbPath = path.join(DATA_DIR, 'amis_ai.db');
-export const db = new Database(dbPath);
 
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+function removeStaleWalSidecars(targetDbPath: string) {
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${targetDbPath}${suffix}`;
+    if (fs.existsSync(sidecar)) {
+      try {
+        fs.unlinkSync(sidecar);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  }
+}
+
+function quarantineCorruptDatabase(targetDbPath: string) {
+  const stamp = Date.now();
+  for (const suffix of ['', '-wal', '-shm']) {
+    const file = `${targetDbPath}${suffix}`;
+    if (fs.existsSync(file)) {
+      try {
+        fs.renameSync(file, `${file}.corrupt-${stamp}`);
+      } catch {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+}
+
+function openResilientDatabase(targetDbPath: string): Database.Database {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let instance: Database.Database | null = null;
+    try {
+      instance = new Database(targetDbPath, { timeout: 5000 });
+      instance.pragma('busy_timeout = 5000');
+      // Use DELETE journal mode to avoid fragile -shm/-wal mmap sidecars on container snapshots, overlayfs, and /tmp
+      instance.pragma('journal_mode = DELETE');
+      instance.pragma('synchronous = NORMAL');
+      instance.pragma('foreign_keys = ON');
+      instance.prepare('SELECT 1').get();
+      return instance;
+    } catch (err) {
+      try {
+        instance?.close();
+      } catch {
+        // Ignore close errors
+      }
+      console.error(`[AMI'S AI DB] Open attempt ${attempt + 1} failed:`, err);
+      if (attempt === 0) {
+        removeStaleWalSidecars(targetDbPath);
+      } else {
+        quarantineCorruptDatabase(targetDbPath);
+      }
+    }
+  }
+
+  // Last-resort fallback in /tmp so the backend server always boots and serves JSON
+  const emergencyDir = path.join('/tmp', 'amis-ai-emergency');
+  if (!fs.existsSync(emergencyDir)) {
+    fs.mkdirSync(emergencyDir, { recursive: true });
+  }
+  const emergencyDb = new Database(path.join(emergencyDir, 'amis_ai.db'), { timeout: 5000 });
+  emergencyDb.pragma('busy_timeout = 5000');
+  emergencyDb.pragma('journal_mode = DELETE');
+  emergencyDb.pragma('foreign_keys = ON');
+  return emergencyDb;
+}
+
+export const db = openResilientDatabase(dbPath);
 
 export function initDatabase() {
   db.exec(`
@@ -109,6 +194,8 @@ export function initDatabase() {
       enter_to_send INTEGER NOT NULL DEFAULT 1,
       save_history INTEGER NOT NULL DEFAULT 1,
       notifications_enabled INTEGER NOT NULL DEFAULT 1,
+      sound_enabled INTEGER NOT NULL DEFAULT 1,
+      sound_volume REAL NOT NULL DEFAULT 0.45,
       updated_at TEXT NOT NULL
     );
 
@@ -185,6 +272,15 @@ export function initDatabase() {
       created_at TEXT NOT NULL
     );
   `);
+
+  const userSettingsCols = db.prepare('PRAGMA table_info(user_settings)').all() as Array<{ name: string }>;
+  const colNames = new Set(userSettingsCols.map((c) => c.name));
+  if (!colNames.has('sound_enabled')) {
+    db.exec('ALTER TABLE user_settings ADD COLUMN sound_enabled INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!colNames.has('sound_volume')) {
+    db.exec('ALTER TABLE user_settings ADD COLUMN sound_volume REAL NOT NULL DEFAULT 0.45');
+  }
 
   seedInitialData();
 }
